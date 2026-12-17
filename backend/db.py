@@ -1,15 +1,21 @@
-"""SQLite 数据库封装层（阶段 2：会话持久化与多轮历史记录）。
+"""SQLite 数据库封装层（阶段 3：会话持久化 + 知识库文档与向量切片表）。
 
-设计原则：使用 Python 标准库自带的 sqlite3 与原生 SQL，
-让你直观看到建表、外键级联删除、参数化防 SQL 注入的底层原理。
+共 4 张核心表：
+- sessions：历史会话目录
+- messages：每条对话记录（含可选的 RAG 引用来源 sources_json）
+- documents：用户上传的文档元信息
+- doc_chunks：文档切块后的文本与 Embedding 二进制向量（外键级联删除）
 """
 
 from contextlib import contextmanager
+import json
 import sqlite3
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
+
+import numpy as np
 
 # 默认数据库文件路径：backend/chat.db（已被 .gitignore 的 *.db 屏蔽，不会提交到 Git）
 DEFAULT_DB_PATH = Path(__file__).resolve().parent / "chat.db"
@@ -24,9 +30,8 @@ def _now_iso() -> str:
 def get_conn(db_path: Path = DEFAULT_DB_PATH) -> Iterator[sqlite3.Connection]:
     """创建数据库连接上下文：自动提交/回滚事务，并在退出时确保关闭连接防止文件锁泄漏。"""
     conn = sqlite3.connect(db_path)
-    # row_factory 设为 sqlite3.Row 后，查询结果可以像字典一样用 row["title"] 取值
     conn.row_factory = sqlite3.Row
-    # 关键细节：SQLite 默认关闭外键检查，必须显式开启，ON DELETE CASCADE 级联删除才会生效
+    # 必须显式开启外键检查，ON DELETE CASCADE 级联删除才会生效
     conn.execute("PRAGMA foreign_keys = ON")
     try:
         yield conn
@@ -39,7 +44,7 @@ def get_conn(db_path: Path = DEFAULT_DB_PATH) -> Iterator[sqlite3.Connection]:
 
 
 def init_db(db_path: Path = DEFAULT_DB_PATH) -> None:
-    """初始化两张核心表：sessions（会话表）和 messages（消息表）。"""
+    """初始化并平滑升级表结构（兼容阶段 2 已有的 chat.db 数据）。"""
     with get_conn(db_path) as conn:
         conn.executescript(
             """
@@ -55,14 +60,47 @@ def init_db(db_path: Path = DEFAULT_DB_PATH) -> None:
                 session_id TEXT NOT NULL,
                 role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
                 content TEXT NOT NULL,
+                sources_json TEXT,
                 created_at TEXT NOT NULL,
                 FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
             );
 
             CREATE INDEX IF NOT EXISTS idx_messages_session_id
                 ON messages(session_id);
+
+            CREATE TABLE IF NOT EXISTS documents (
+                id TEXT PRIMARY KEY,
+                filename TEXT NOT NULL,
+                file_size INTEGER NOT NULL,
+                chunk_count INTEGER NOT NULL,
+                embedding_model TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS doc_chunks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                doc_id TEXT NOT NULL,
+                chunk_index INTEGER NOT NULL,
+                content TEXT NOT NULL,
+                embedding BLOB NOT NULL,
+                FOREIGN KEY (doc_id) REFERENCES documents(id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_doc_chunks_doc_id
+                ON doc_chunks(doc_id);
             """
         )
+
+        # 平滑迁移：如果使用的是阶段 2 的老 chat.db（messages 表还没 sources_json 列），自动补上
+        cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(messages)").fetchall()
+        }
+        if "sources_json" not in cols:
+            conn.execute("ALTER TABLE messages ADD COLUMN sources_json TEXT")
+
+
+# ==================== 会话与消息 CRUD ====================
 
 
 def create_session(title: str = "新对话", db_path: Path = DEFAULT_DB_PATH) -> dict:
@@ -70,7 +108,6 @@ def create_session(title: str = "新对话", db_path: Path = DEFAULT_DB_PATH) ->
     session_id = uuid.uuid4().hex[:12]
     now = _now_iso()
     with get_conn(db_path) as conn:
-        # 安全规范：一律用 ? 占位符传参，严禁字符串拼接 SQL，彻底杜绝 SQL 注入
         conn.execute(
             "INSERT INTO sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
             (session_id, title, now, now),
@@ -84,7 +121,7 @@ def create_session(title: str = "新对话", db_path: Path = DEFAULT_DB_PATH) ->
 
 
 def list_sessions(db_path: Path = DEFAULT_DB_PATH) -> list[dict]:
-    """查询所有历史会话，按最近活跃时间倒序排列（最新聊过的排在最上面）。"""
+    """查询所有历史会话，按最近活跃时间倒序排列。"""
     with get_conn(db_path) as conn:
         rows = conn.execute(
             "SELECT id, title, created_at, updated_at FROM sessions ORDER BY updated_at DESC"
@@ -103,7 +140,7 @@ def get_session(session_id: str, db_path: Path = DEFAULT_DB_PATH) -> dict | None
 
 
 def delete_session(session_id: str, db_path: Path = DEFAULT_DB_PATH) -> bool:
-    """删除指定会话（开启外键级联删除后，该会话下的所有 messages 会自动清空）。"""
+    """删除指定会话（外键级联自动清空其下所有消息）。"""
     with get_conn(db_path) as conn:
         cursor = conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
         return cursor.rowcount > 0
@@ -113,26 +150,29 @@ def add_message(
     session_id: str,
     role: str,
     content: str,
+    sources: list[dict] | None = None,
     db_path: Path = DEFAULT_DB_PATH,
 ) -> dict:
-    """往指定会话写入一条消息，并顺手更新会话活跃时间（首条提问自动生成标题）。"""
+    """写入一条消息并更新会话活跃时间（首条用户消息自动生成会话标题）。"""
     now = _now_iso()
+    sources_json = json.dumps(sources, ensure_ascii=False) if sources else None
+
     with get_conn(db_path) as conn:
         cursor = conn.execute(
-            "INSERT INTO messages (session_id, role, content, created_at) VALUES (?, ?, ?, ?)",
-            (session_id, role, content, now),
+            """
+            INSERT INTO messages (session_id, role, content, sources_json, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (session_id, role, content, sources_json, now),
         )
         message_id = cursor.lastrowid
 
-        # 用客观事实判断：查询该会话里用户消息总数是否刚好为 1（刚刚插入的这一条）
-        # 绝不能靠“标题 == '新对话'”来猜，否则用户第一句真的发“新对话”时，第二句会错误覆盖标题
         if role == "user":
             count_row = conn.execute(
                 "SELECT COUNT(*) AS cnt FROM messages WHERE session_id = ? AND role = 'user'",
                 (session_id,),
             ).fetchone()
-            is_first_user_msg = count_row["cnt"] == 1
-            if is_first_user_msg:
+            if count_row["cnt"] == 1:
                 clean = " ".join(content.strip().split())
                 new_title = clean[:20] + ("..." if len(clean) > 20 else "")
                 conn.execute(
@@ -155,7 +195,26 @@ def add_message(
         "session_id": session_id,
         "role": role,
         "content": content,
+        "sources": sources or [],
         "created_at": now,
+    }
+
+
+def _row_to_message(row: sqlite3.Row) -> dict:
+    """将数据库消息行格式化为前端友好的字典（解析 sources_json）。"""
+    sources = []
+    if row["sources_json"]:
+        try:
+            sources = json.loads(row["sources_json"])
+        except json.JSONDecodeError:
+            sources = []
+    return {
+        "id": row["id"],
+        "session_id": row["session_id"],
+        "role": row["role"],
+        "content": row["content"],
+        "sources": sources,
+        "created_at": row["created_at"],
     }
 
 
@@ -164,27 +223,23 @@ def get_messages(
     limit: int | None = None,
     db_path: Path = DEFAULT_DB_PATH,
 ) -> list[dict]:
-    """查询指定会话的历史消息（按时间正序）。
-
-    传 limit（如 20）时：先取最新的 20 条，再反转为从旧到新的正序，
-    用于发给大模型做多轮上下文，既保留最新记忆又防止 Token 超限。
-    """
+    """查询指定会话的历史消息（按时间正序）。"""
     with get_conn(db_path) as conn:
         if limit is None:
             rows = conn.execute(
                 """
-                SELECT id, session_id, role, content, created_at
+                SELECT id, session_id, role, content, sources_json, created_at
                 FROM messages
                 WHERE session_id = ?
                 ORDER BY id ASC
                 """,
                 (session_id,),
             ).fetchall()
-            return [dict(row) for row in rows]
+            return [_row_to_message(row) for row in rows]
 
         rows = conn.execute(
             """
-            SELECT id, session_id, role, content, created_at
+            SELECT id, session_id, role, content, sources_json, created_at
             FROM messages
             WHERE session_id = ?
             ORDER BY id DESC
@@ -192,5 +247,100 @@ def get_messages(
             """,
             (session_id, limit),
         ).fetchall()
-        # 倒序查出最新 N 条后反转，恢复成“先问后答”的自然对话顺序
-        return [dict(row) for row in reversed(rows)]
+        return [_row_to_message(row) for row in reversed(rows)]
+
+
+# ==================== 知识库文档与向量切片 CRUD ====================
+
+
+def create_document_with_chunks(
+    filename: str,
+    file_size: int,
+    embedding_model: str,
+    chunks: list[str],
+    embeddings: list[list[float]],
+    db_path: Path = DEFAULT_DB_PATH,
+) -> dict:
+    """在同一事务中原子写入文档元信息与全部切片向量（失败自动回滚，绝不留脏数据）。"""
+    if not chunks or len(chunks) != len(embeddings):
+        raise ValueError("切片数量与向量数量不匹配或为空")
+
+    doc_id = uuid.uuid4().hex[:12]
+    now = _now_iso()
+
+    with get_conn(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO documents (id, filename, file_size, chunk_count, embedding_model, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (doc_id, filename, file_size, len(chunks), embedding_model, now),
+        )
+
+        # 将每个向量转成紧凑的 float32 二进制字节（BLOB），省空间且读取极快
+        chunk_rows = [
+            (
+                doc_id,
+                idx + 1,
+                text,
+                np.asarray(vec, dtype=np.float32).tobytes(),
+            )
+            for idx, (text, vec) in enumerate(zip(chunks, embeddings))
+        ]
+        conn.executemany(
+            """
+            INSERT INTO doc_chunks (doc_id, chunk_index, content, embedding)
+            VALUES (?, ?, ?, ?)
+            """,
+            chunk_rows,
+        )
+
+    return {
+        "id": doc_id,
+        "filename": filename,
+        "file_size": file_size,
+        "chunk_count": len(chunks),
+        "embedding_model": embedding_model,
+        "created_at": now,
+    }
+
+
+def list_documents(db_path: Path = DEFAULT_DB_PATH) -> list[dict]:
+    """查询知识库中所有已上传文档（按上传时间倒序）。"""
+    with get_conn(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT id, filename, file_size, chunk_count, embedding_model, created_at
+            FROM documents
+            ORDER BY created_at DESC
+            """
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def delete_document(doc_id: str, db_path: Path = DEFAULT_DB_PATH) -> bool:
+    """删除文档（外键级联自动清空 doc_chunks 中对应的切片与向量）。"""
+    with get_conn(db_path) as conn:
+        cursor = conn.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
+        return cursor.rowcount > 0
+
+
+def get_all_chunks(db_path: Path = DEFAULT_DB_PATH) -> list[dict]:
+    """加载全部文档切片及其二进制向量，附带所属文件名，用于混合检索。"""
+    with get_conn(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT
+                c.id,
+                c.doc_id,
+                c.chunk_index,
+                c.content,
+                c.embedding,
+                d.filename,
+                d.embedding_model
+            FROM doc_chunks AS c
+            JOIN documents AS d ON c.doc_id = d.id
+            ORDER BY c.doc_id, c.chunk_index ASC
+            """
+        ).fetchall()
+    return [dict(row) for row in rows]

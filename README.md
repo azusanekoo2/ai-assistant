@@ -10,7 +10,7 @@
 ## 当前进度
 - [x] **阶段 1**：极简流式 AI 聊天室（FastAPI 异步 SSE + React 前端）
 - [x] **阶段 2**：SQLite 数据库持久化、左侧历史会话栏与多轮对话记忆
-- [ ] **阶段 3**：Agent 工具调用（Function Calling）+ Agentic RAG 文档问答
+- [x] **阶段 3**：Agentic Hybrid RAG 个人文档知识库（Gemini Embedding + 混合检索 + 原文引用卡片）
 - [ ] **阶段 4**：登录鉴权与公网部署
 
 ## 本地启动说明（Git Bash）
