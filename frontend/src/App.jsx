@@ -4,8 +4,10 @@ import {
   BookOpen,
   ChevronDown,
   ChevronRight,
+  Coins,
   FileText,
   Loader2,
+  LogOut,
   MessageSquare,
   PanelLeft,
   Plus,
@@ -17,20 +19,36 @@ import {
 } from 'lucide-react'
 import {
   checkBackendHealth,
+  clearStoredToken,
   deleteDocument,
   deleteSession,
+  fetchCurrentUser,
   fetchDocuments,
   fetchSessionMessages,
   fetchSessions,
+  getStoredToken,
+  setStoredToken,
+  setUnauthorizedHandler,
   streamChat,
   uploadDocument,
 } from './api/chat'
+import AuthPage from './components/AuthPage'
 
 const SAMPLE_PROMPTS = [
   '看看我知识库里目前上传了哪些资料？',
   '根据我上传的资料，总结最核心的 3 个要点',
   '今天聊个轻松的：给我讲个程序员冷笑话（测试不瞎查文档）',
 ]
+
+const EMPTY_USAGE = {
+  prompt_tokens: 0,
+  completion_tokens: 0,
+  total_tokens: 0,
+}
+
+function formatTokenCount(num) {
+  return Number(num || 0).toLocaleString('zh-CN')
+}
 
 /** 可展开核对原文的 RAG 引用来源小卡片 */
 function SourcesCard({ sources }) {
@@ -82,13 +100,21 @@ function SourcesCard({ sources }) {
 }
 
 export default function App() {
+  // ===== 阶段 4：登录态与 Token 统计 =====
+  const [authChecking, setAuthChecking] = useState(true)
+  const [authNotice, setAuthNotice] = useState('')
+  const [user, setUser] = useState(null)
+  const [usage, setUsage] = useState(EMPTY_USAGE)
+
   // ===== 会话与知识库状态 =====
   const [sessions, setSessions] = useState([])
   const [currentSessionId, setCurrentSessionId] = useState(null)
   const [documents, setDocuments] = useState([])
   const [isUploading, setIsUploading] = useState(false)
   const [uploadError, setUploadError] = useState('')
-  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
+  )
 
   // ===== 对话主线状态 =====
   const [messages, setMessages] = useState([])
@@ -105,6 +131,35 @@ export default function App() {
   const abortControllerRef = useRef(null)
   const fileInputRef = useRef(null)
 
+  const resetWorkspaceState = () => {
+    abortControllerRef.current?.abort()
+    setSessions([])
+    setCurrentSessionId(null)
+    setDocuments([])
+    setMessages([])
+    setInput('')
+    setUploadError('')
+    setUsage(EMPTY_USAGE)
+    setIsStreaming(false)
+  }
+
+  const handleLogout = (notice = '') => {
+    clearStoredToken()
+    resetWorkspaceState()
+    setUser(null)
+    setAuthNotice(notice)
+  }
+
+  // 注册全局 401 处理：Token 失效时平滑退出并提示重新登录
+  useEffect(() => {
+    setUnauthorizedHandler((detail) => {
+      resetWorkspaceState()
+      setUser(null)
+      setAuthNotice(detail || '登录状态已过期，请重新登录')
+    })
+    return () => setUnauthorizedHandler(null)
+  }, [])
+
   const upsertSessionToTop = (session) => {
     setSessions((prev) => [
       session,
@@ -120,6 +175,9 @@ export default function App() {
     try {
       const data = await fetchSessionMessages(sessionId)
       setMessages(data.messages || [])
+      if (typeof window !== 'undefined' && window.innerWidth < 768) {
+        setSidebarOpen(false)
+      }
     } catch (err) {
       setMessages([
         {
@@ -132,8 +190,7 @@ export default function App() {
     }
   }
 
-  // 页面启动：同时检查后端健康、恢复历史会话与已上传知识库
-  const initApp = async () => {
+  const loadHealth = async () => {
     setBackendInfo((prev) => ({ ...prev, status: 'checking' }))
     try {
       const health = await checkBackendHealth()
@@ -143,29 +200,95 @@ export default function App() {
         embeddingConfigured: Boolean(health.embedding_configured),
         embeddingModel: health.embedding_model || '',
       })
+      return true
+    } catch {
+      setBackendInfo((prev) => ({ ...prev, status: 'offline' }))
+      return false
+    }
+  }
 
+  /** 加载当前登录用户的会话、文档与最新 Token 用量 */
+  const loadWorkspaceData = async () => {
+    const [meData, sessionList, docList] = await Promise.all([
+      fetchCurrentUser(),
+      fetchSessions(),
+      fetchDocuments(),
+    ])
+    setUser(meData.user)
+    setUsage(meData.usage || EMPTY_USAGE)
+    setSessions(sessionList)
+    setDocuments(docList)
+
+    if (sessionList.length > 0) {
+      await selectSession(sessionList[0].id)
+    } else {
+      setCurrentSessionId(null)
+      setMessages([])
+    }
+  }
+
+  // 页面启动：检查后端健康 + 若本地有 JWT 则自动恢复登录态
+  const bootstrapApp = async () => {
+    setAuthChecking(true)
+    const healthy = await loadHealth()
+    const savedToken = getStoredToken()
+
+    if (!healthy || !savedToken) {
+      setAuthChecking(false)
+      return
+    }
+
+    try {
+      await loadWorkspaceData()
+    } catch {
+      // 401 已由全局回调清理；其他网络错误保持在登录页即可
+    } finally {
+      setAuthChecking(false)
+    }
+  }
+
+  useEffect(() => {
+    bootstrapApp()
+  }, [])
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages])
+
+  const handleAuthSuccess = async (authData) => {
+    setStoredToken(authData.token)
+    setAuthNotice('')
+    setUser(authData.user)
+    setUsage(authData.usage || EMPTY_USAGE)
+    await loadHealth()
+    try {
       const [sessionList, docList] = await Promise.all([
         fetchSessions(),
         fetchDocuments(),
       ])
       setSessions(sessionList)
       setDocuments(docList)
-
       if (sessionList.length > 0) {
         await selectSession(sessionList[0].id)
+      } else {
+        setCurrentSessionId(null)
+        setMessages([])
       }
     } catch {
-      setBackendInfo((prev) => ({ ...prev, status: 'offline' }))
+      // 交由统一错误态处理
     }
   }
 
-  useEffect(() => {
-    initApp()
-  }, [])
-
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages])
+  const handleRefresh = async () => {
+    const ok = await loadHealth()
+    if (ok && user) {
+      try {
+        await loadWorkspaceData()
+      } catch {
+        // ignore
+      }
+    }
+  }
 
   const handleNewChat = () => {
     if (isStreaming) {
@@ -174,6 +297,9 @@ export default function App() {
     setCurrentSessionId(null)
     setMessages([])
     setInput('')
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setSidebarOpen(false)
+    }
   }
 
   const handleDeleteSession = async (e, sessionId) => {
@@ -182,6 +308,11 @@ export default function App() {
       await deleteSession(sessionId)
       const remaining = sessions.filter((item) => item.id !== sessionId)
       setSessions(remaining)
+
+      // 删除会话后同步刷新一次累计 Token 统计
+      fetchCurrentUser()
+        .then((me) => setUsage(me.usage || EMPTY_USAGE))
+        .catch(() => {})
 
       if (currentSessionId === sessionId) {
         if (remaining.length > 0) {
@@ -196,10 +327,9 @@ export default function App() {
     }
   }
 
-  // ===== 阶段 3 新增：知识库上传与删除 =====
   const handleFileChange = async (e) => {
     const file = e.target.files?.[0]
-    e.target.value = '' // 重置 input，方便同名文件重新上传
+    e.target.value = ''
     if (!file) return
 
     setUploadError('')
@@ -239,6 +369,8 @@ export default function App() {
         content: '',
         sources: [],
         toolStatus: null,
+        prompt_tokens: 0,
+        completion_tokens: 0,
         streaming: true,
       },
     ])
@@ -275,6 +407,22 @@ export default function App() {
               msg.id === assistantId ? { ...msg, sources } : msg,
             ),
           )
+        },
+        onUsage: (totalUsage, turnUsage) => {
+          setUsage(totalUsage)
+          if (turnUsage) {
+            setMessages((prev) =>
+              prev.map((msg) =>
+                msg.id === assistantId
+                  ? {
+                      ...msg,
+                      prompt_tokens: turnUsage.prompt_tokens || 0,
+                      completion_tokens: turnUsage.completion_tokens || 0,
+                    }
+                  : msg,
+              ),
+            )
+          }
         },
         onChunk: (chunk) => {
           setMessages((prev) =>
@@ -324,18 +472,39 @@ export default function App() {
     }
   }
 
+  // 启动校验登录态时的极简过渡
+  if (authChecking) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-[#F8F7F4] text-sm text-[#7A756B]">
+        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+        <span>正在恢复工作台...</span>
+      </div>
+    )
+  }
+
+  // 未登录时渲染登录 / 注册页
+  if (!user) {
+    return (
+      <AuthPage
+        backendStatus={backendInfo.status}
+        initialNotice={authNotice}
+        onAuthSuccess={handleAuthSuccess}
+      />
+    )
+  }
+
   const statusBadge = {
     checking: { dot: 'bg-amber-400', text: '检测后端中...' },
     ok: { dot: 'bg-emerald-500', text: `已连接 · ${backendInfo.model}` },
     no_key: { dot: 'bg-amber-500', text: '未配置 DeepSeek Key' },
-    offline: { dot: 'bg-rose-500', text: '后端未启动 (8000)' },
+    offline: { dot: 'bg-rose-500', text: '后端未启动' },
   }[backendInfo.status]
 
   const currentSession = sessions.find((s) => s.id === currentSessionId)
 
   return (
     <div className="flex h-screen bg-[#F8F7F4] text-[#1C1B18]">
-      {/* 左侧边栏：上半部历史会话，下半部个人知识库 */}
+      {/* 左侧边栏：历史会话 + 个人知识库 + 账号与 Token 用量 */}
       {sidebarOpen && (
         <aside className="flex w-68 shrink-0 flex-col border-r border-[#E7E4DC] bg-[#F2F0EA]">
           <div className="p-3">
@@ -389,8 +558,8 @@ export default function App() {
             )}
           </div>
 
-          {/* 阶段 3 新增：底部个人知识库面板 */}
-          <div className="flex max-h-[42%] flex-col border-t border-[#E2DFD7] bg-[#ECEAE3]/70 p-3">
+          {/* 个人知识库面板 */}
+          <div className="flex max-h-[36%] flex-col border-t border-[#E2DFD7] bg-[#ECEAE3]/70 p-3">
             <div className="mb-2 flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-xs font-medium text-[#44413A]">
                 <BookOpen className="h-3.5 w-3.5 text-[#7A756B]" />
@@ -425,7 +594,7 @@ export default function App() {
 
             {backendInfo.status === 'ok' && !backendInfo.embeddingConfigured && (
               <p className="mb-2 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] leading-relaxed text-amber-800">
-                请先在 backend/.env 填入 Gemini Key 并重启后端，即可上传并向量化文档。
+                请先配置 Gemini Embedding Key 并重启后端，即可上传并向量化文档。
               </p>
             )}
 
@@ -437,7 +606,7 @@ export default function App() {
 
             <div className="flex-1 overflow-y-auto">
               {documents.length === 0 ? (
-                <p className="py-2 text-[11px] leading-relaxed text-[#8C877D]">
+                <p className="py-1.5 text-[11px] leading-relaxed text-[#8C877D]">
                   支持 .md / .txt / .pdf。上传后提问，AI 会自动判断是否检索你的资料。
                 </p>
               ) : (
@@ -469,6 +638,47 @@ export default function App() {
               )}
             </div>
           </div>
+
+          {/* 阶段 4 新增：底部账号与累计 Token 统计栏 */}
+          <div className="border-t border-[#E2DFD7] bg-[#ECEAE3] p-3">
+            <div className="mb-2 flex items-center justify-between rounded-lg bg-white/80 px-2.5 py-1.5 text-[11px]">
+              <span className="flex items-center gap-1.5 text-[#6B675E]">
+                <Coins className="h-3.5 w-3.5 text-[#8C877D]" />
+                <span>累计 Token</span>
+              </span>
+              <span
+                title={`输入 ${formatTokenCount(usage.prompt_tokens)} / 输出 ${formatTokenCount(usage.completion_tokens)}`}
+                className="font-medium text-[#1C1B18] tabular-nums"
+              >
+                {formatTokenCount(usage.total_tokens)}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#1C1B18] text-xs font-medium text-[#F8F7F4] uppercase">
+                  {user.username.slice(0, 1)}
+                </div>
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-medium text-[#1C1B18]">
+                    {user.username}
+                  </div>
+                  <div className="text-[10px] text-[#8C877D]">
+                    独立私有空间
+                  </div>
+                </div>
+              </div>
+
+              <button
+                onClick={() => handleLogout('')}
+                title="退出登录"
+                className="flex shrink-0 items-center gap-1 rounded-lg border border-[#D5D1C8] bg-white px-2 py-1 text-[11px] text-[#57534A] transition hover:border-rose-300 hover:text-rose-600"
+              >
+                <LogOut className="h-3 w-3" />
+                <span>退出</span>
+              </button>
+            </div>
+          </div>
         </aside>
       )}
 
@@ -487,14 +697,14 @@ export default function App() {
               <h1 className="truncate text-sm font-semibold tracking-tight">
                 {currentSession ? currentSession.title : 'AI 知识助手'}
               </h1>
-              <span className="shrink-0 rounded-full border border-[#E2DFD7] bg-white px-2 py-0.5 text-[11px] text-[#6B675E]">
-                阶段 3 · Hybrid RAG
+              <span className="hidden shrink-0 rounded-full border border-[#E2DFD7] bg-white px-2 py-0.5 text-[11px] text-[#6B675E] sm:inline-block">
+                阶段 4 · Multi-User RAG
               </span>
             </div>
 
             <button
-              onClick={initApp}
-              title="刷新后端连接、会话与知识库"
+              onClick={handleRefresh}
+              title="刷新后端连接、会话、知识库与 Token 统计"
               className="flex shrink-0 items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-2.5 py-1 text-xs text-[#57534A] transition hover:border-[#CBC6BA]"
             >
               <span className={`h-2 w-2 rounded-full ${statusBadge.dot}`} />
@@ -509,11 +719,11 @@ export default function App() {
             {messages.length === 0 ? (
               <div className="mt-14 flex flex-col items-center text-center">
                 <h2 className="text-2xl font-semibold tracking-tight text-[#1C1B18]">
-                  已升级 Agentic Hybrid RAG 知识库
+                  你好，{user.username}
                 </h2>
                 <p className="mt-2 max-w-md text-sm leading-relaxed text-[#6B675E]">
-                  在左下角上传你的笔记（.md / .txt / .pdf），系统会自动切块并用
-                  Gemini 向量化。提问时 AI 会按需混合检索（向量 + 关键词）并附原文引用。
+                  你的历史会话与上传资料完全独立隔离。左下角上传 .md / .txt /
+                  .pdf 后，提问时 AI 会按需混合检索并附原文引用。
                 </p>
 
                 <div className="mt-8 grid w-full max-w-xl gap-2.5 sm:grid-cols-3">
@@ -529,48 +739,60 @@ export default function App() {
                 </div>
               </div>
             ) : (
-              messages.map((msg) => (
-                <div
-                  key={msg.id}
-                  className={`flex ${
-                    msg.role === 'user' ? 'justify-end' : 'justify-start'
-                  }`}
-                >
-                  <div className="max-w-[85%]">
-                    {/* AI 正在调用检索工具时的实时动态提示 */}
-                    {msg.role === 'assistant' && msg.toolStatus && (
-                      <div className="mb-2 flex items-center gap-1.5 rounded-xl border border-[#E7E4DC] bg-[#FAF9F6] px-3 py-1.5 text-xs text-[#6B675E]">
-                        <Search className="h-3.5 w-3.5 animate-pulse text-[#7A756B]" />
-                        <span>
-                          {msg.toolStatus.name === 'list_documents'
-                            ? '正在查看知识库文档列表...'
-                            : `正在混合检索知识库：${msg.toolStatus.detail || '相关资料'}...`}
-                        </span>
-                      </div>
-                    )}
-
-                    {/* 可展开核对原文的知识库引用卡片 */}
-                    {msg.role === 'assistant' && (
-                      <SourcesCard sources={msg.sources} />
-                    )}
-
-                    <div
-                      className={`rounded-2xl px-4 py-3 text-sm leading-7 whitespace-pre-wrap break-words ${
-                        msg.role === 'user'
-                          ? 'bg-[#1C1B18] text-[#F8F7F4]'
-                          : msg.isError
-                            ? 'border border-rose-200 bg-rose-50 text-rose-800'
-                            : 'border border-[#E7E4DC] bg-white text-[#1C1B18]'
-                      }`}
-                    >
-                      {msg.content}
-                      {msg.streaming && !msg.toolStatus && (
-                        <span className="typing-cursor" />
+              messages.map((msg) => {
+                const msgTokens =
+                  (msg.prompt_tokens || 0) + (msg.completion_tokens || 0)
+                return (
+                  <div
+                    key={msg.id}
+                    className={`flex ${
+                      msg.role === 'user' ? 'justify-end' : 'justify-start'
+                    }`}
+                  >
+                    <div className="max-w-[85%]">
+                      {msg.role === 'assistant' && msg.toolStatus && (
+                        <div className="mb-2 flex items-center gap-1.5 rounded-xl border border-[#E7E4DC] bg-[#FAF9F6] px-3 py-1.5 text-xs text-[#6B675E]">
+                          <Search className="h-3.5 w-3.5 animate-pulse text-[#7A756B]" />
+                          <span>
+                            {msg.toolStatus.name === 'list_documents'
+                              ? '正在查看知识库文档列表...'
+                              : `正在混合检索知识库：${msg.toolStatus.detail || '相关资料'}...`}
+                          </span>
+                        </div>
                       )}
+
+                      {msg.role === 'assistant' && (
+                        <SourcesCard sources={msg.sources} />
+                      )}
+
+                      <div
+                        className={`rounded-2xl px-4 py-3 text-sm leading-7 whitespace-pre-wrap break-words ${
+                          msg.role === 'user'
+                            ? 'bg-[#1C1B18] text-[#F8F7F4]'
+                            : msg.isError
+                              ? 'border border-rose-200 bg-rose-50 text-rose-800'
+                              : 'border border-[#E7E4DC] bg-white text-[#1C1B18]'
+                        }`}
+                      >
+                        {msg.content}
+                        {msg.streaming && !msg.toolStatus && (
+                          <span className="typing-cursor" />
+                        )}
+                      </div>
+
+                      {msg.role === 'assistant' &&
+                        !msg.streaming &&
+                        msgTokens > 0 && (
+                          <div className="mt-1 pl-1 text-[11px] text-[#9B968C] tabular-nums">
+                            本轮消耗 {formatTokenCount(msgTokens)} tokens（输入{' '}
+                            {formatTokenCount(msg.prompt_tokens)} · 输出{' '}
+                            {formatTokenCount(msg.completion_tokens)}）
+                          </div>
+                        )}
                     </div>
                   </div>
-                </div>
-              ))
+                )
+              })
             )}
             <div ref={bottomRef} />
           </div>

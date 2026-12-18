@@ -10,10 +10,17 @@ __pycache__/
 backend/.env
 *.local
 
-# 数据库文件（本地开发数据不提交）
+# 数据库文件（本地开发数据与 SQLite WAL 日志不提交）
 *.db
+*.db-wal
+*.db-shm
 *.sqlite
 *.sqlite3
+
+# Docker 本地持久化数据卷
+data/
+caddy_data/
+caddy_config/
 
 # 前端依赖与打包产物
 frontend/node_modules/

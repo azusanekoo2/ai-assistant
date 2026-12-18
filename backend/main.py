@@ -1,26 +1,29 @@
-"""个人 AI 知识助手 - 阶段 3：SQLite 持久化 + Agentic Hybrid RAG 个人知识库。"""
+"""个人 AI 知识助手 - 阶段 4：多用户 JWT 鉴权 + Token 统计 + Agentic Hybrid RAG + 容器化托管。"""
 
 import json
 import os
+import sqlite3
 from pathlib import Path
 from typing import AsyncGenerator
 
 import uvicorn
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
 
+import auth
 import db
 import rag
 
-# 1. 加载本地 .env 密钥配置
+# 1. 加载本地 .env 密钥配置（容器环境中可直接由平台环境变量注入）
 ENV_PATH = Path(__file__).resolve().parent / ".env"
 load_dotenv(dotenv_path=ENV_PATH)
 
-# 2. 启动时自动初始化并平滑升级 SQLite 表结构
+# 2. 启动时自动初始化并平滑升级 SQLite 表结构（含 WAL 并发模式与老库补列）
 db.init_db()
 
 MAX_HISTORY_MESSAGES = 20
@@ -39,7 +42,7 @@ RAG_SYSTEM_PROMPT = (
     "若知识库中查无相关内容，请坦诚告知。"
 )
 
-# 仅在知识库非空时挂载给 DeepSeek 的 RAG 工具说明书（OpenAI Tool Calling 标准格式）
+# 仅在当前用户知识库非空时挂载给 DeepSeek 的 RAG 工具说明书（OpenAI Tool Calling 标准格式）
 RAG_TOOLS = [
     {
         "type": "function",
@@ -79,20 +82,32 @@ RAG_TOOLS = [
 
 app = FastAPI(
     title="个人 AI 知识助手 API",
-    description="阶段 3：SQLite 多轮会话 + Gemini Embedding 混合检索 Agentic RAG",
-    version="0.3.0",
+    description="阶段 4：多用户 JWT 鉴权 + Token 统计 + Agentic Hybrid RAG",
+    version="0.4.0",
 )
+
+# 支持通过 CORS_ORIGINS 环境变量扩展跨域白名单（同源容器部署时无需额外配置）
+_default_origins = ["http://localhost:5173", "http://127.0.0.1:5173"]
+_extra_origins = [
+    origin.strip()
+    for origin in os.getenv("CORS_ORIGINS", "").split(",")
+    if origin.strip()
+]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ],
+    allow_origins=_default_origins + _extra_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+class AuthRequest(BaseModel):
+    """注册与登录统一请求体。"""
+
+    username: str = Field(..., min_length=1, max_length=64, description="用户名")
+    password: str = Field(..., min_length=1, max_length=128, description="登录密码")
 
 
 class ChatRequest(BaseModel):
@@ -118,9 +133,9 @@ def get_deepseek_client() -> tuple[AsyncOpenAI, str]:
     return client, model
 
 
-@app.get("/api/health", summary="健康检查")
+@app.get("/api/health", summary="健康检查（匿名可访问，用于容器与云平台探针）")
 async def health_check():
-    """检查后端、DeepSeek Key 与 Gemini Embedding Key 配置状态。"""
+    """检查后端、DeepSeek Key 与 Gemini Embedding Key 配置状态（不暴露任何密钥值）。"""
     api_key = os.getenv("DEEPSEEK_API_KEY", "").strip()
     key_ready = bool(api_key) and ("请替换" not in api_key)
     _, _, embedding_model = rag.get_embedding_config()
@@ -133,50 +148,139 @@ async def health_check():
     }
 
 
-# ==================== 会话管理接口 ====================
+# ==================== 多用户认证接口（阶段 4 新增） ====================
 
 
-@app.get("/api/sessions", summary="获取历史会话列表")
-async def list_sessions():
-    """按最近活跃时间倒序返回所有历史会话。"""
-    return {"sessions": db.list_sessions()}
+@app.post("/api/auth/register", summary="注册新账号并签发 JWT")
+async def register(req: AuthRequest):
+    """校验用户名与密码 → bcrypt 哈希落库 → 自动签发 JWT 登录通行证。"""
+    try:
+        username = auth.validate_username(req.username)
+        password = auth.validate_password(req.password)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+    if db.get_user_by_username(username):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="该用户名已被注册，请换一个用户名",
+        )
+
+    password_hash = auth.hash_password(password)
+    try:
+        user = db.create_user(username=username, password_hash=password_hash)
+    except sqlite3.IntegrityError:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="该用户名已被注册，请换一个用户名",
+        )
+
+    token = auth.create_access_token(user_id=user["id"], username=user["username"])
+    usage = db.get_user_usage(user["id"])
+    return {
+        "token": token,
+        "user": user,
+        "usage": usage,
+    }
 
 
-@app.delete("/api/sessions/{session_id}", summary="删除指定会话")
-async def delete_session(session_id: str):
-    """删除会话及其关联的所有历史消息（外键级联删除）。"""
-    deleted = db.delete_session(session_id)
+@app.post("/api/auth/login", summary="账号密码登录并签发 JWT")
+async def login(req: AuthRequest):
+    """校验用户名与 bcrypt 密码哈希，成功后返回 JWT 与累计 Token 用量。"""
+    user_record = db.get_user_by_username(req.username)
+    if not user_record or not auth.verify_password(
+        req.password, user_record["password_hash"]
+    ):
+        # 故意不区分“账号不存在”和“密码错”，防止恶意枚举已注册用户名
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="用户名或密码错误",
+        )
+
+    public_user = {
+        "id": user_record["id"],
+        "username": user_record["username"],
+        "created_at": user_record["created_at"],
+    }
+    token = auth.create_access_token(
+        user_id=public_user["id"],
+        username=public_user["username"],
+    )
+    usage = db.get_user_usage(public_user["id"])
+    return {
+        "token": token,
+        "user": public_user,
+        "usage": usage,
+    }
+
+
+@app.get("/api/auth/me", summary="获取当前登录用户信息与累计 Token 消耗")
+async def get_me(current_user: dict = Depends(auth.get_current_user)):
+    """前端刷新页面时调用，校验本地 Token 是否仍有效并同步最新用量。"""
+    usage = db.get_user_usage(current_user["id"])
+    return {
+        "user": current_user,
+        "usage": usage,
+    }
+
+
+# ==================== 会话管理接口（强制 user_id 隔离） ====================
+
+
+@app.get("/api/sessions", summary="获取当前用户的历史会话列表")
+async def list_sessions(current_user: dict = Depends(auth.get_current_user)):
+    """按最近活跃时间倒序返回当前用户的历史会话。"""
+    return {"sessions": db.list_sessions(user_id=current_user["id"])}
+
+
+@app.delete("/api/sessions/{session_id}", summary="删除当前用户的指定会话")
+async def delete_session(
+    session_id: str,
+    current_user: dict = Depends(auth.get_current_user),
+):
+    """删除会话及其关联的所有历史消息（仅允许删除自己的会话）。"""
+    deleted = db.delete_session(session_id=session_id, user_id=current_user["id"])
     if not deleted:
         raise HTTPException(status_code=404, detail="会话不存在或已被删除")
     return {"deleted": True, "id": session_id}
 
 
-@app.get("/api/sessions/{session_id}/messages", summary="获取指定会话的历史消息")
-async def get_session_messages(session_id: str):
-    """前端切换左侧历史会话时调用，加载该会话的全部聊天记录及引用来源。"""
-    session = db.get_session(session_id)
+@app.get("/api/sessions/{session_id}/messages", summary="获取当前用户指定会话的历史消息")
+async def get_session_messages(
+    session_id: str,
+    current_user: dict = Depends(auth.get_current_user),
+):
+    """前端切换左侧历史会话时调用，校验归属后加载聊天记录及引用来源。"""
+    session = db.get_session(session_id=session_id, user_id=current_user["id"])
     if not session:
         raise HTTPException(status_code=404, detail="会话不存在")
     messages = db.get_messages(session_id)
     return {"session": session, "messages": messages}
 
 
-# ==================== 知识库文档管理接口（阶段 3 新增） ====================
+# ==================== 知识库文档管理接口（强制 user_id 隔离） ====================
 
 
-@app.get("/api/documents", summary="获取知识库文档列表")
-async def list_documents():
-    """返回用户已上传并完成向量化的全部文档。"""
-    return {"documents": db.list_documents()}
+@app.get("/api/documents", summary="获取当前用户的知识库文档列表")
+async def list_documents(current_user: dict = Depends(auth.get_current_user)):
+    """返回当前用户已上传并完成向量化的全部文档。"""
+    return {"documents": db.list_documents(user_id=current_user["id"])}
 
 
 @app.post("/api/documents", summary="上传文档并执行切块与向量化入库")
-async def upload_document(file: UploadFile = File(...)):
-    """接收 .txt / .md / .pdf 文件 → 解析文字 → 切块 → Gemini Embedding → 存入 SQLite。"""
+async def upload_document(
+    file: UploadFile = File(...),
+    current_user: dict = Depends(auth.get_current_user),
+):
+    """接收 .txt / .md / .pdf 文件 → 解析文字 → 切块 → Gemini Embedding → 存入当前用户名下。"""
     filename = file.filename or "untitled.txt"
     raw_bytes = await file.read()
     try:
-        doc = await rag.ingest_document(filename=filename, raw_bytes=raw_bytes)
+        doc = await rag.ingest_document(
+            user_id=current_user["id"],
+            filename=filename,
+            raw_bytes=raw_bytes,
+        )
         return doc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -186,19 +290,23 @@ async def upload_document(file: UploadFile = File(...)):
         raise HTTPException(status_code=502, detail=f"向量化或入库失败: {exc}")
 
 
-@app.delete("/api/documents/{doc_id}", summary="删除知识库文档")
-async def delete_document(doc_id: str):
-    """删除文档（外键级联自动清空对应切片与向量）。"""
-    deleted = db.delete_document(doc_id)
+@app.delete("/api/documents/{doc_id}", summary="删除当前用户的知识库文档")
+async def delete_document(
+    doc_id: str,
+    current_user: dict = Depends(auth.get_current_user),
+):
+    """删除文档（仅允许删除自己的文档，外键级联清空对应切片与向量）。"""
+    deleted = db.delete_document(doc_id=doc_id, user_id=current_user["id"])
     if not deleted:
         raise HTTPException(status_code=404, detail="文档不存在或已被删除")
     return {"deleted": True, "id": doc_id}
 
 
-# ==================== 工具执行辅助函数 ====================
+# ==================== 工具执行辅助函数（按 user_id 严格隔离） ====================
 
 
 async def _execute_rag_tool(
+    user_id: str,
     fn_name: str,
     raw_args: str,
 ) -> tuple[str, list[dict]]:
@@ -209,7 +317,7 @@ async def _execute_rag_tool(
         args = {}
 
     if fn_name == "list_documents":
-        docs = db.list_documents()
+        docs = db.list_documents(user_id=user_id)
         if not docs:
             return "知识库当前为空，没有任何文档。", []
         lines = [
@@ -226,7 +334,7 @@ async def _execute_rag_tool(
         raw_top_k = args.get("top_k", 4)
         top_k = max(1, min(6, int(raw_top_k))) if isinstance(raw_top_k, int) else 4
 
-        hits = await rag.hybrid_search(query=query, top_k=top_k)
+        hits = await rag.hybrid_search(user_id=user_id, query=query, top_k=top_k)
         if not hits:
             return f"在知识库中未检索到与“{query}”高度相关的片段。", []
 
@@ -242,35 +350,39 @@ async def _execute_rag_tool(
     return f"未知工具：{fn_name}", []
 
 
-# ==================== 流式多轮对话 + Agentic RAG 接口 ====================
+# ==================== 流式多轮对话 + Agentic RAG + Token 统计 ====================
 
 
 @app.post("/api/chat", summary="流式多轮对话与 Agentic RAG 接口（SSE）")
-async def chat_stream(req: ChatRequest):
-    """接收用户消息 → 落库 → 拼接历史上下文 → 按需触发 Agentic RAG 工具检索 → 流式回复并落库。"""
+async def chat_stream(
+    req: ChatRequest,
+    current_user: dict = Depends(auth.get_current_user),
+):
+    """校验身份 → 落库用户消息 → 按用户隔离检索知识库 → 流式回复并累加 Token 落库。"""
+    user_id = current_user["id"]
     user_message = req.message.strip()
     if not user_message:
         raise HTTPException(status_code=400, detail="消息内容不能为空白字符")
 
     client, model = get_deepseek_client()
 
-    # 1. 确认或自动创建所属会话
+    # 1. 确认（带 user_id 校验防越权）或自动创建所属会话
     if req.session_id:
-        session = db.get_session(req.session_id)
+        session = db.get_session(session_id=req.session_id, user_id=user_id)
         if not session:
             raise HTTPException(status_code=404, detail="指定的会话不存在")
     else:
-        session = db.create_session()
+        session = db.create_session(user_id=user_id)
 
     session_id = session["id"]
 
     # 2. 存入用户消息并读取最近历史上下文
     db.add_message(session_id, "user", user_message)
-    updated_session = db.get_session(session_id)
+    updated_session = db.get_session(session_id=session_id, user_id=user_id)
     history = db.get_messages(session_id, limit=MAX_HISTORY_MESSAGES)
 
-    # 3. 只有当知识库里真的上传了文档时，才挂载 RAG 工具，零文档时保持零开销极速直连
-    has_docs = len(db.list_documents()) > 0
+    # 3. 只有当当前用户上传了文档时，才挂载 RAG 工具
+    has_docs = len(db.list_documents(user_id=user_id)) > 0
     system_prompt = RAG_SYSTEM_PROMPT if has_docs else BASE_SYSTEM_PROMPT
 
     llm_messages: list[dict] = [{"role": "system", "content": system_prompt}] + [
@@ -280,11 +392,12 @@ async def chat_stream(req: ChatRequest):
     async def event_generator() -> AsyncGenerator[str, None]:
         active_stream = None
         chunks: list[str] = []
-        # 按 (doc_id, chunk_index) 去重收集本轮命中的所有引用来源，用于前端卡片与持久化
         sources_map: dict[tuple[str, int], dict] = {}
+        turn_prompt_tokens = 0
+        turn_completion_tokens = 0
+        saved_assistant = False
 
         def get_top_sources() -> list[dict]:
-            """按综合相关度得分从高到低排序，只保留最相关的前 MAX_DISPLAY_SOURCES 条。"""
             ranked = sorted(
                 sources_map.values(),
                 key=lambda item: item.get("score", 0.0),
@@ -292,17 +405,35 @@ async def chat_stream(req: ChatRequest):
             )
             return ranked[:MAX_DISPLAY_SOURCES]
 
+        def persist_assistant_reply() -> None:
+            nonlocal saved_assistant
+            if saved_assistant:
+                return
+            full_reply = "".join(chunks)
+            if full_reply or turn_prompt_tokens or turn_completion_tokens:
+                saved_sources = get_top_sources() if sources_map else None
+                db.add_message(
+                    session_id,
+                    "assistant",
+                    full_reply or "（已停止生成）",
+                    sources=saved_sources,
+                    prompt_tokens=turn_prompt_tokens,
+                    completion_tokens=turn_completion_tokens,
+                )
+                saved_assistant = True
+
         try:
             meta_payload = json.dumps({"session": updated_session}, ensure_ascii=False)
             yield f"data: {meta_payload}\n\n"
 
             for round_idx in range(MAX_TOOL_ROUNDS):
-                # 最后一轮不再传 tools，强制模型基于已有检索结果总结作答，彻底杜绝死循环
                 use_tools = has_docs and (round_idx < MAX_TOOL_ROUNDS - 1)
                 create_kwargs: dict = {
                     "model": model,
                     "messages": llm_messages,
                     "stream": True,
+                    # 阶段 4 新增：要求流式尾帧返回本轮真实 Token 消耗
+                    "stream_options": {"include_usage": True},
                 }
                 if use_tools:
                     create_kwargs["tools"] = RAG_TOOLS
@@ -314,17 +445,29 @@ async def chat_stream(req: ChatRequest):
                 tool_calls_acc: dict[int, dict] = {}
 
                 async for chunk in active_stream:
+                    # 开启 include_usage 后，最后一帧会带 usage 且 choices 可能为空列表
+                    if getattr(chunk, "usage", None) is not None:
+                        turn_prompt_tokens += int(
+                            getattr(chunk.usage, "prompt_tokens", 0) or 0
+                        )
+                        turn_completion_tokens += int(
+                            getattr(chunk.usage, "completion_tokens", 0) or 0
+                        )
+
+                    if not chunk.choices:
+                        continue
+
                     choice = chunk.choices[0]
                     delta = choice.delta
 
-                    # 情况 A：模型正常流式吐字
                     if delta.content:
                         round_text_parts.append(delta.content)
                         chunks.append(delta.content)
-                        payload = json.dumps({"content": delta.content}, ensure_ascii=False)
+                        payload = json.dumps(
+                            {"content": delta.content}, ensure_ascii=False
+                        )
                         yield f"data: {payload}\n\n"
 
-                    # 情况 B：模型决定调用工具（流式模式下参数会分片抵达，按 index 拼接）
                     if delta.tool_calls:
                         for tc in delta.tool_calls:
                             entry = tool_calls_acc.setdefault(
@@ -345,11 +488,9 @@ async def chat_stream(req: ChatRequest):
                 await active_stream.close()
                 active_stream = None
 
-                # 没有工具调用，说明最终回答已吐完，结束循环
                 if not tool_calls_acc:
                     break
 
-                # 把模型本轮的工具调用请求记入上下文，准备逐个执行并回传结果
                 ordered_calls = [tool_calls_acc[i] for i in sorted(tool_calls_acc)]
                 llm_messages.append(
                     {
@@ -363,7 +504,6 @@ async def chat_stream(req: ChatRequest):
                     fn_name = tc["function"]["name"]
                     raw_args = tc["function"]["arguments"]
 
-                    # 解析展示用的简短提示，通知前端“正在检索知识库”
                     detail = ""
                     try:
                         parsed_args = json.loads(raw_args) if raw_args.strip() else {}
@@ -384,15 +524,21 @@ async def chat_stream(req: ChatRequest):
                     yield f"data: {calling_event}\n\n"
 
                     try:
-                        tool_result, hits = await _execute_rag_tool(fn_name, raw_args)
+                        tool_result, hits = await _execute_rag_tool(
+                            user_id=user_id,
+                            fn_name=fn_name,
+                            raw_args=raw_args,
+                        )
                     except Exception as tool_exc:
                         tool_result = f"工具执行失败：{tool_exc}"
                         hits = []
 
-                    # 合并去重本轮检索命中的原文片段，并实时推送给前端渲染引用卡片
                     for hit in hits:
                         key = (hit["doc_id"], hit["chunk_index"])
-                        if key not in sources_map or hit["score"] > sources_map[key]["score"]:
+                        if (
+                            key not in sources_map
+                            or hit["score"] > sources_map[key]["score"]
+                        ):
                             sources_map[key] = hit
 
                     done_event = json.dumps(
@@ -423,6 +569,20 @@ async def chat_stream(req: ChatRequest):
                         }
                     )
 
+            # 正常吐字完毕：先落库记录本轮 Token，再把最新累计用量推给前端实时展示
+            persist_assistant_reply()
+            usage_payload = json.dumps(
+                {
+                    "usage": db.get_user_usage(user_id),
+                    "turn_usage": {
+                        "prompt_tokens": turn_prompt_tokens,
+                        "completion_tokens": turn_completion_tokens,
+                        "total_tokens": turn_prompt_tokens + turn_completion_tokens,
+                    },
+                },
+                ensure_ascii=False,
+            )
+            yield f"data: {usage_payload}\n\n"
             yield "data: [DONE]\n\n"
 
         except Exception as exc:
@@ -440,15 +600,8 @@ async def chat_stream(req: ChatRequest):
                 except Exception:
                     pass
 
-            full_reply = "".join(chunks)
-            if full_reply:
-                saved_sources = get_top_sources() if sources_map else None
-                db.add_message(
-                    session_id,
-                    "assistant",
-                    full_reply,
-                    sources=saved_sources,
-                )
+            # 中途点停止或断连时兜底保存已生成的内容与已累计的 Token
+            persist_assistant_reply()
 
     return StreamingResponse(
         event_generator(),
@@ -456,9 +609,41 @@ async def chat_stream(req: ChatRequest):
         headers={
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",
+            # 防止反向代理（如 Nginx/Caddy）缓冲 SSE 导致打字机效果卡顿
+            "X-Accel-Buffering": "no",
         },
     )
 
 
+# ==================== Docker 单容器静态前端托管（仅构建产物存在时自动启用） ====================
+
+STATIC_DIR = Path(
+    os.getenv("STATIC_DIR", str(Path(__file__).resolve().parent / "static"))
+).resolve()
+
+if (STATIC_DIR / "index.html").is_file():
+    assets_dir = STATIC_DIR / "assets"
+    if assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def serve_spa(full_path: str):
+        """托管 React SPA 前端；未命中静态文件时统一回退到 index.html。"""
+        if full_path.startswith("api/") or full_path == "api":
+            raise HTTPException(status_code=404, detail="接口不存在")
+
+        candidate = (STATIC_DIR / full_path).resolve()
+        if (
+            full_path
+            and candidate.is_relative_to(STATIC_DIR)
+            and candidate.is_file()
+        ):
+            return FileResponse(candidate)
+        return FileResponse(STATIC_DIR / "index.html")
+
+
 if __name__ == "__main__":
-    uvicorn.run("main:app", host="127.0.0.1", port=8000, reload=True)
+    host = os.getenv("HOST", "127.0.0.1")
+    port = int(os.getenv("PORT", "8000"))
+    reload_enabled = os.getenv("RELOAD", "true").lower() == "true"
+    uvicorn.run("main:app", host=host, port=port, reload=reload_enabled)

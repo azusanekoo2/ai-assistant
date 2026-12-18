@@ -1,0 +1,10 @@
+# Caddy 自动 HTTPS 反向代理配置
+# SITE_ADDRESS 示例：34.123.45.67.sslip.io（免买域名自动签发正规 Let's Encrypt HTTPS 证书）
+
+{$SITE_ADDRESS} {
+    encode gzip
+    reverse_proxy app:8000 {
+        # 禁用流式缓冲，确保 AI 逐字打字机 SSE 响应零延迟推送到浏览器
+        flush_interval -1
+    }
+}

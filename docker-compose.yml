@@ -1,0 +1,21 @@
+# 本地一键验证 Docker 单容器运行：
+#   docker compose up --build
+# 启动后浏览器直接访问 http://127.0.0.1:8000 （前后端已合体，无需再单独开 Vite）
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ai-assistant-app
+    ports:
+      - "8000:8000"
+    env_file:
+      - ./backend/.env
+    environment:
+      - DB_PATH=/app/data/chat.db
+      - STATIC_DIR=/app/static
+    volumes:
+      # 将 SQLite 数据库挂载到宿主机 ./data 目录，重启或重新打包容器数据不丢失
+      - ./data:/app/data
+    restart: unless-stopped

@@ -184,15 +184,17 @@ async def embed_texts(texts: list[str]) -> tuple[list[list[float]], str]:
 
 
 async def ingest_document(
+    user_id: str,
     filename: str,
     raw_bytes: bytes,
-    db_path: Path = db.DEFAULT_DB_PATH,
+    db_path: Path | None = None,
 ) -> dict:
-    """文档入库总流程：解析文字 → 智能切块 → 向量化 → 原子存入 SQLite。"""
+    """文档入库总流程：解析文字 → 智能切块 → 向量化 → 按 user_id 原子存入 SQLite。"""
     text = extract_text(filename, raw_bytes)
     chunks = split_text(text)
     embeddings, model = await embed_texts(chunks)
     return db.create_document_with_chunks(
+        user_id=user_id,
         filename=filename,
         file_size=len(raw_bytes),
         embedding_model=model,
@@ -312,12 +314,13 @@ def rank_chunks_hybrid(
 
 
 async def hybrid_search(
+    user_id: str,
     query: str,
     top_k: int = 4,
-    db_path: Path = db.DEFAULT_DB_PATH,
+    db_path: Path | None = None,
 ) -> list[dict]:
-    """对外统一检索入口：将提问向量化，并与本地知识库切片执行混合检索。"""
-    all_chunks = db.get_all_chunks(db_path=db_path)
+    """对外统一检索入口：将提问向量化，并仅在该用户的知识库切片中执行混合检索。"""
+    all_chunks = db.get_all_chunks(user_id=user_id, db_path=db_path)
     if not all_chunks:
         return []
 
