@@ -2,7 +2,7 @@
 
 - **日期**：2026-12-17
 - **阶段目标**：多用户登录鉴权 + Token 用量统计 + Docker 单容器打包 + Google Cloud 公网 HTTPS 部署
-- **承接前序**：[decisions-tech-stack.md](file:///d:/projects/ai-assistant/docs/decisions-tech-stack.md)（FastAPI + React/Vite + SQLite + Agentic Hybrid RAG）
+- **承接前序**：[decisions-tech-stack.md](decisions-tech-stack.md)（FastAPI + React/Vite + SQLite + Agentic Hybrid RAG）
 
 ## 最终选定方案
 

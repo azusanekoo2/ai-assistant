@@ -22,3 +22,9 @@
   background-color: #1C1B18;
   animation: blink 0.9s infinite;
 }
+
+/* 避免 highlight.js 主题自带背景与自定义深色代码块外壳叠加 */
+.markdown-body pre code.hljs {
+  background: transparent;
+  padding: 0;
+}

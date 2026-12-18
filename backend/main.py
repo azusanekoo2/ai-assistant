@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 import auth
 import db
 import rag
+import web_tools
 
 # 1. 加载本地 .env 密钥配置（容器环境中可直接由平台环境变量注入）
 ENV_PATH = Path(__file__).resolve().parent / ".env"
@@ -27,20 +28,72 @@ load_dotenv(dotenv_path=ENV_PATH)
 db.init_db()
 
 MAX_HISTORY_MESSAGES = 20
-MAX_TOOL_ROUNDS = 3
+MAX_TOOL_ROUNDS = 4
 MAX_DISPLAY_SOURCES = 6  # 前端引用卡片与数据库最多保留最相关的前 N 条来源
 
-BASE_SYSTEM_PROMPT = "你是一个简洁、耐心、乐于助人的 AI 助手，请使用中文回答。"
-RAG_SYSTEM_PROMPT = (
-    "你是一个简洁、耐心、乐于助人的个人知识助手，请使用中文回答。\n"
-    "用户的本地知识库中已上传资料，你可以使用 `list_documents` 查看文档列表，"
-    "使用 `search_documents` 检索相关片段。\n"
+BASE_SYSTEM_PROMPT = (
+    "你是一个简洁、耐心、乐于助人的 AI 助手，请使用中文回答，并善用 Markdown 格式排版。\n"
+    "你可以使用 `web_search` 联网搜索实时资料，使用 `fetch_webpage` 读取指定公网网页的正文内容。\n"
     "规则：\n"
-    "1. 如果问题可能涉及用户上传的资料、笔记或特定文档内容，先调用工具检索再回答。\n"
-    "2. 如果是日常闲聊或通用常识，无需调用工具，直接回答。\n"
-    "3. 基于检索片段回答时，请据实作答并在关键结论旁注明来源，例如 `[文件名 #片段2]`；"
-    "若知识库中查无相关内容，请坦诚告知。"
+    "1. 如果是日常闲聊、通用常识或常规编程问题，无需调用工具，直接回答。\n"
+    "2. 如果问题涉及最新新闻、实时信息、最新库版本，或用户明确要求联网/提供了网址，再调用对应工具获取信息。\n"
+    "3. 基于搜索或网页内容回答时，请据实作答并自然标注参考来源；查无确切信息请坦诚说明。"
 )
+RAG_SYSTEM_PROMPT = (
+    "你是一个简洁、耐心、乐于助人的个人知识助手，请使用中文回答，并善用 Markdown 格式排版。\n"
+    "你可以使用以下两类工具：\n"
+    "- 个人知识库：`list_documents` 查看已上传文档，`search_documents` 检索私有笔记片段。\n"
+    "- 联网工具：`web_search` 搜索公网实时信息，`fetch_webpage` 读取指定网页正文。\n"
+    "规则：\n"
+    "1. 如果问题可能涉及用户上传的资料、笔记或特定文档，优先调用知识库工具检索。\n"
+    "2. 如果问题涉及最新新闻、外部实时信息或用户贴出的网址，再调用联网工具。\n"
+    "3. 如果是日常闲聊或通用常识，无需调用工具，直接回答。\n"
+    "4. 基于检索片段回答时，请据实作答并注明来源（如 `[文件名 #片段2]` 或网页标题）；若查无相关内容，请坦诚告知。"
+)
+
+# 联网搜索与网页读取工具（全员默认可用）
+WEB_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "web_search",
+            "description": "联网搜索公开网页，获取最新新闻、技术文档、实时事实或相关链接。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "精准的搜索关键词",
+                    },
+                    "max_results": {
+                        "type": "integer",
+                        "description": "返回结果条数（默认 5，范围 1~6）",
+                        "minimum": 1,
+                        "maximum": 6,
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "fetch_webpage",
+            "description": "读取指定 http/https 公网网页的正文纯文本内容，适合精读用户贴出的链接或搜索结果详情页。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {
+                        "type": "string",
+                        "description": "完整的公网网页 URL（以 http:// 或 https:// 开头）",
+                    },
+                },
+                "required": ["url"],
+            },
+        },
+    },
+]
 
 # 仅在当前用户知识库非空时挂载给 DeepSeek 的 RAG 工具说明书（OpenAI Tool Calling 标准格式）
 RAG_TOOLS = [
@@ -82,8 +135,8 @@ RAG_TOOLS = [
 
 app = FastAPI(
     title="个人 AI 知识助手 API",
-    description="阶段 4：多用户 JWT 鉴权 + Token 统计 + Agentic Hybrid RAG",
-    version="0.4.0",
+    description="阶段 5：多用户 JWT 鉴权 + Agentic Hybrid RAG + 联网搜索与网页读取",
+    version="0.5.0",
 )
 
 # 支持通过 CORS_ORIGINS 环境变量扩展跨域白名单（同源容器部署时无需额外配置）
@@ -302,15 +355,15 @@ async def delete_document(
     return {"deleted": True, "id": doc_id}
 
 
-# ==================== 工具执行辅助函数（按 user_id 严格隔离） ====================
+# ==================== 多工具执行辅助函数（RAG 隔离 + 联网搜索/读网页） ====================
 
 
-async def _execute_rag_tool(
+async def _execute_agent_tool(
     user_id: str,
     fn_name: str,
     raw_args: str,
 ) -> tuple[str, list[dict]]:
-    """执行单个 RAG 工具，返回 (给模型看的文本结果, 命中的结构化引用列表)。"""
+    """执行单个 Agent 工具，返回 (给模型看的文本结果, 命中的结构化引用列表)。"""
     try:
         args = json.loads(raw_args) if raw_args.strip() else {}
     except json.JSONDecodeError:
@@ -339,13 +392,56 @@ async def _execute_rag_tool(
             return f"在知识库中未检索到与“{query}”高度相关的片段。", []
 
         formatted = []
+        enriched_hits: list[dict] = []
         for idx, hit in enumerate(hits, start=1):
+            enriched = {"type": "doc", **hit}
+            enriched_hits.append(enriched)
             formatted.append(
                 f"[{idx}] 来源：{hit['filename']} #片段{hit['chunk_index']} "
                 f"(语义相似度 {hit['vector_score']:.2f}, 关键词分 {hit['keyword_score']:.2f})\n"
                 f"{hit['content']}"
             )
-        return "\n\n---\n\n".join(formatted), hits
+        return "\n\n---\n\n".join(formatted), enriched_hits
+
+    if fn_name == "web_search":
+        query = str(args.get("query", "")).strip()
+        if not query:
+            return "搜索失败：未提供有效的搜索关键词。", []
+
+        raw_max = args.get("max_results", 5)
+        max_results = max(1, min(6, int(raw_max))) if isinstance(raw_max, int) else 5
+
+        results = await web_tools.web_search(query=query, max_results=max_results)
+        if not results:
+            return f"未搜索到与“{query}”相关的公开网页结果。", []
+
+        formatted = []
+        for idx, item in enumerate(results, start=1):
+            formatted.append(
+                f"[{idx}] 标题：{item['title']}\n"
+                f"链接：{item['url']}\n"
+                f"摘要：{item['content']}"
+            )
+        return "\n\n---\n\n".join(formatted), results
+
+    if fn_name == "fetch_webpage":
+        url = str(args.get("url", "")).strip()
+        if not url:
+            return "读取失败：未提供有效的网页链接。", []
+
+        page = await web_tools.fetch_webpage(url=url)
+        preview = page["content"][:320] + ("..." if len(page["content"]) > 320 else "")
+        source_card = {
+            "type": "web",
+            "title": page["title"],
+            "url": page["url"],
+            "content": preview,
+        }
+        return (
+            f"网页标题：{page['title']}\n"
+            f"网页链接：{page['url']}\n\n"
+            f"正文内容：\n{page['content']}"
+        ), [source_card]
 
     return f"未知工具：{fn_name}", []
 
@@ -381,8 +477,9 @@ async def chat_stream(
     updated_session = db.get_session(session_id=session_id, user_id=user_id)
     history = db.get_messages(session_id, limit=MAX_HISTORY_MESSAGES)
 
-    # 3. 只有当当前用户上传了文档时，才挂载 RAG 工具
+    # 3. 联网工具始终可用；当当前用户上传了文档时，同时挂载知识库 RAG 工具
     has_docs = len(db.list_documents(user_id=user_id)) > 0
+    active_tools = (RAG_TOOLS + WEB_TOOLS) if has_docs else WEB_TOOLS
     system_prompt = RAG_SYSTEM_PROMPT if has_docs else BASE_SYSTEM_PROMPT
 
     llm_messages: list[dict] = [{"role": "system", "content": system_prompt}] + [
@@ -392,18 +489,21 @@ async def chat_stream(
     async def event_generator() -> AsyncGenerator[str, None]:
         active_stream = None
         chunks: list[str] = []
-        sources_map: dict[tuple[str, int], dict] = {}
+        sources_map: dict[tuple, dict] = {}
         turn_prompt_tokens = 0
         turn_completion_tokens = 0
         saved_assistant = False
 
         def get_top_sources() -> list[dict]:
-            ranked = sorted(
-                sources_map.values(),
+            doc_sources = sorted(
+                (item for item in sources_map.values() if item.get("type") != "web"),
                 key=lambda item: item.get("score", 0.0),
                 reverse=True,
             )
-            return ranked[:MAX_DISPLAY_SOURCES]
+            web_sources = [
+                item for item in sources_map.values() if item.get("type") == "web"
+            ]
+            return (doc_sources + web_sources)[:MAX_DISPLAY_SOURCES]
 
         def persist_assistant_reply() -> None:
             nonlocal saved_assistant
@@ -427,7 +527,7 @@ async def chat_stream(
             yield f"data: {meta_payload}\n\n"
 
             for round_idx in range(MAX_TOOL_ROUNDS):
-                use_tools = has_docs and (round_idx < MAX_TOOL_ROUNDS - 1)
+                use_tools = round_idx < MAX_TOOL_ROUNDS - 1
                 create_kwargs: dict = {
                     "model": model,
                     "messages": llm_messages,
@@ -436,7 +536,7 @@ async def chat_stream(
                     "stream_options": {"include_usage": True},
                 }
                 if use_tools:
-                    create_kwargs["tools"] = RAG_TOOLS
+                    create_kwargs["tools"] = active_tools
                     create_kwargs["tool_choice"] = "auto"
 
                 active_stream = await client.chat.completions.create(**create_kwargs)
@@ -507,7 +607,9 @@ async def chat_stream(
                     detail = ""
                     try:
                         parsed_args = json.loads(raw_args) if raw_args.strip() else {}
-                        detail = str(parsed_args.get("query", "")).strip()
+                        detail = str(
+                            parsed_args.get("query") or parsed_args.get("url") or ""
+                        ).strip()
                     except json.JSONDecodeError:
                         pass
 
@@ -524,7 +626,7 @@ async def chat_stream(
                     yield f"data: {calling_event}\n\n"
 
                     try:
-                        tool_result, hits = await _execute_rag_tool(
+                        tool_result, hits = await _execute_agent_tool(
                             user_id=user_id,
                             fn_name=fn_name,
                             raw_args=raw_args,
@@ -534,12 +636,18 @@ async def chat_stream(
                         hits = []
 
                     for hit in hits:
-                        key = (hit["doc_id"], hit["chunk_index"])
-                        if (
-                            key not in sources_map
-                            or hit["score"] > sources_map[key]["score"]
-                        ):
-                            sources_map[key] = hit
+                        if hit.get("type") == "web":
+                            key = ("web", hit.get("url", ""))
+                            if key not in sources_map:
+                                sources_map[key] = hit
+                        else:
+                            key = ("doc", hit["doc_id"], hit["chunk_index"])
+                            if (
+                                key not in sources_map
+                                or hit.get("score", 0.0)
+                                > sources_map[key].get("score", 0.0)
+                            ):
+                                sources_map[key] = hit
 
                     done_event = json.dumps(
                         {

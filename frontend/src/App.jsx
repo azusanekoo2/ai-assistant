@@ -5,7 +5,9 @@ import {
   ChevronDown,
   ChevronRight,
   Coins,
+  ExternalLink,
   FileText,
+  Globe,
   Loader2,
   LogOut,
   MessageSquare,
@@ -33,11 +35,12 @@ import {
   uploadDocument,
 } from './api/chat'
 import AuthPage from './components/AuthPage'
+import MarkdownRenderer from './components/MarkdownRenderer'
 
 const SAMPLE_PROMPTS = [
+  '帮我联网搜索今天最新的 AI 科技新闻，并用表格整理 3 条要点',
   '看看我知识库里目前上传了哪些资料？',
-  '根据我上传的资料，总结最核心的 3 个要点',
-  '今天聊个轻松的：给我讲个程序员冷笑话（测试不瞎查文档）',
+  '用 Python 写一段极简快速排序，并用 Markdown 解释时间复杂度',
 ]
 
 const EMPTY_USAGE = {
@@ -50,10 +53,16 @@ function formatTokenCount(num) {
   return Number(num || 0).toLocaleString('zh-CN')
 }
 
-/** 可展开核对原文的 RAG 引用来源小卡片 */
+/** 可展开核对原文的知识库片段 + 联网网页统一引用来源卡片 */
 function SourcesCard({ sources }) {
   const [open, setOpen] = useState(false)
   if (!sources || sources.length === 0) return null
+
+  const docCount = sources.filter((s) => s.type !== 'web').length
+  const webCount = sources.filter((s) => s.type === 'web').length
+  const summaryParts = []
+  if (docCount > 0) summaryParts.push(`${docCount} 个知识库片段`)
+  if (webCount > 0) summaryParts.push(`${webCount} 个网页来源`)
 
   return (
     <div className="mb-2.5 rounded-xl border border-[#E7E4DC] bg-[#FAF9F6] text-xs">
@@ -62,8 +71,12 @@ function SourcesCard({ sources }) {
         className="flex w-full items-center justify-between px-3 py-2 text-left text-[#57534A] transition hover:text-[#1C1B18]"
       >
         <span className="flex items-center gap-1.5 font-medium">
-          <BookOpen className="h-3.5 w-3.5 text-[#7A756B]" />
-          <span>参考了 {sources.length} 个知识库片段（点击核对原文）</span>
+          {webCount > 0 && docCount === 0 ? (
+            <Globe className="h-3.5 w-3.5 text-[#7A756B]" />
+          ) : (
+            <BookOpen className="h-3.5 w-3.5 text-[#7A756B]" />
+          )}
+          <span>参考了 {summaryParts.join(' · ')}（点击核对来源）</span>
         </span>
         {open ? (
           <ChevronDown className="h-3.5 w-3.5 text-[#8C877D]" />
@@ -74,25 +87,65 @@ function SourcesCard({ sources }) {
 
       {open && (
         <div className="flex flex-col gap-2 border-t border-[#ECEAE3] p-3">
-          {sources.map((src, idx) => (
-            <div
-              key={`${src.doc_id}-${src.chunk_index}-${idx}`}
-              className="rounded-lg border border-[#E7E4DC] bg-white p-2.5"
-            >
-              <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#7A756B]">
-                <span className="font-medium text-[#1C1B18]">
-                  {src.filename} · #片段{src.chunk_index}
-                </span>
-                <span>
-                  语义 {Math.round((src.vector_score || 0) * 100)}% · 关键词{' '}
-                  {Math.round((src.keyword_score || 0) * 100)}%
-                </span>
+          {sources.map((src, idx) => {
+            if (src.type === 'web') {
+              const safeUrl =
+                src.url && /^https?:\/\//i.test(src.url) ? src.url : ''
+              return (
+                <div
+                  key={`web-${src.url || idx}-${idx}`}
+                  className="rounded-lg border border-[#E7E4DC] bg-white p-2.5"
+                >
+                  <div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
+                    {safeUrl ? (
+                      <a
+                        href={safeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex min-w-0 items-center gap-1.5 font-medium text-[#2563EB] hover:underline"
+                      >
+                        <Globe className="h-3 w-3 shrink-0" />
+                        <span className="truncate">{src.title || safeUrl}</span>
+                        <ExternalLink className="h-3 w-3 shrink-0" />
+                      </a>
+                    ) : (
+                      <span className="truncate font-medium text-[#1C1B18]">
+                        {src.title}
+                      </span>
+                    )}
+                    <span className="shrink-0 rounded bg-[#F5F3EE] px-1.5 py-0.5 text-[10px] text-[#7A756B]">
+                      网页
+                    </span>
+                  </div>
+                  {src.content && (
+                    <p className="line-clamp-3 whitespace-pre-wrap leading-relaxed text-[#44413A]">
+                      {src.content}
+                    </p>
+                  )}
+                </div>
+              )
+            }
+
+            return (
+              <div
+                key={`doc-${src.doc_id}-${src.chunk_index}-${idx}`}
+                className="rounded-lg border border-[#E7E4DC] bg-white p-2.5"
+              >
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#7A756B]">
+                  <span className="font-medium text-[#1C1B18]">
+                    {src.filename} · #片段{src.chunk_index}
+                  </span>
+                  <span>
+                    语义 {Math.round((src.vector_score || 0) * 100)}% · 关键词{' '}
+                    {Math.round((src.keyword_score || 0) * 100)}%
+                  </span>
+                </div>
+                <p className="line-clamp-4 whitespace-pre-wrap leading-relaxed text-[#44413A]">
+                  {src.content}
+                </p>
               </div>
-              <p className="line-clamp-4 whitespace-pre-wrap leading-relaxed text-[#44413A]">
-                {src.content}
-              </p>
-            </div>
-          ))}
+            )
+          })}
         </div>
       )}
     </div>
@@ -698,7 +751,7 @@ export default function App() {
                 {currentSession ? currentSession.title : 'AI 知识助手'}
               </h1>
               <span className="hidden shrink-0 rounded-full border border-[#E2DFD7] bg-white px-2 py-0.5 text-[11px] text-[#6B675E] sm:inline-block">
-                阶段 4 · Multi-User RAG
+                Multi-Tool RAG
               </span>
             </div>
 
@@ -722,8 +775,8 @@ export default function App() {
                   你好，{user.username}
                 </h2>
                 <p className="mt-2 max-w-md text-sm leading-relaxed text-[#6B675E]">
-                  你的历史会话与上传资料完全独立隔离。左下角上传 .md / .txt /
-                  .pdf 后，提问时 AI 会按需混合检索并附原文引用。
+                  支持私有知识库混合检索、自主联网搜索与网页精读，以及 Markdown 代码高亮。左下角可随时上传你的
+                  .md / .txt / .pdf 资料。
                 </p>
 
                 <div className="mt-8 grid w-full max-w-xl gap-2.5 sm:grid-cols-3">
@@ -752,11 +805,20 @@ export default function App() {
                     <div className="max-w-[85%]">
                       {msg.role === 'assistant' && msg.toolStatus && (
                         <div className="mb-2 flex items-center gap-1.5 rounded-xl border border-[#E7E4DC] bg-[#FAF9F6] px-3 py-1.5 text-xs text-[#6B675E]">
-                          <Search className="h-3.5 w-3.5 animate-pulse text-[#7A756B]" />
-                          <span>
+                          {msg.toolStatus.name === 'web_search' ||
+                          msg.toolStatus.name === 'fetch_webpage' ? (
+                            <Globe className="h-3.5 w-3.5 animate-pulse text-[#7A756B]" />
+                          ) : (
+                            <Search className="h-3.5 w-3.5 animate-pulse text-[#7A756B]" />
+                          )}
+                          <span className="truncate">
                             {msg.toolStatus.name === 'list_documents'
                               ? '正在查看知识库文档列表...'
-                              : `正在混合检索知识库：${msg.toolStatus.detail || '相关资料'}...`}
+                              : msg.toolStatus.name === 'web_search'
+                                ? `正在联网搜索：${msg.toolStatus.detail || '最新资料'}...`
+                                : msg.toolStatus.name === 'fetch_webpage'
+                                  ? `正在读取网页正文：${msg.toolStatus.detail || ''}...`
+                                  : `正在混合检索知识库：${msg.toolStatus.detail || '相关资料'}...`}
                           </span>
                         </div>
                       )}
@@ -766,17 +828,23 @@ export default function App() {
                       )}
 
                       <div
-                        className={`rounded-2xl px-4 py-3 text-sm leading-7 whitespace-pre-wrap break-words ${
+                        className={`rounded-2xl px-4 py-3 text-sm leading-7 break-words ${
                           msg.role === 'user'
-                            ? 'bg-[#1C1B18] text-[#F8F7F4]'
+                            ? 'whitespace-pre-wrap bg-[#1C1B18] text-[#F8F7F4]'
                             : msg.isError
-                              ? 'border border-rose-200 bg-rose-50 text-rose-800'
+                              ? 'whitespace-pre-wrap border border-rose-200 bg-rose-50 text-rose-800'
                               : 'border border-[#E7E4DC] bg-white text-[#1C1B18]'
                         }`}
                       >
-                        {msg.content}
-                        {msg.streaming && !msg.toolStatus && (
-                          <span className="typing-cursor" />
+                        {msg.role === 'assistant' && !msg.isError ? (
+                          <>
+                            <MarkdownRenderer content={msg.content} />
+                            {msg.streaming && !msg.toolStatus && (
+                              <span className="typing-cursor" />
+                            )}
+                          </>
+                        ) : (
+                          msg.content
                         )}
                       </div>
 
@@ -829,7 +897,7 @@ export default function App() {
               )}
             </div>
             <p className="mt-2 text-center text-[11px] text-[#8C877D]">
-              知识库当前共 {documents.length} 份资料 · 混合检索（Gemini 向量 + 关键词 + RRF 融合）
+              知识库 {documents.length} 份资料 · 混合 RAG + 联网搜索 · Markdown 代码高亮
             </p>
           </div>
         </footer>
