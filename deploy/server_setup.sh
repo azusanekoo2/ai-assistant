@@ -45,6 +45,8 @@ mkdir -p data caddy_data caddy_config
 echo "=== [4/4] 拉取 GitHub Actions 预构建镜像并启动 Caddy 自动 HTTPS ==="
 sudo env SITE_ADDRESS="$SITE_ADDRESS" docker compose -f deploy/docker-compose.prod.yml pull
 sudo env SITE_ADDRESS="$SITE_ADDRESS" docker compose -f deploy/docker-compose.prod.yml up -d
+# 重启 Caddy 刷新新 app 容器的内网连接，避免更新镜像后出现 502 Bad Gateway
+sudo docker restart ai-assistant-caddy >/dev/null 2>&1 || true
 sudo docker image prune -f >/dev/null 2>&1 || true
 
 echo ""
