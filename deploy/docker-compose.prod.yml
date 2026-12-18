@@ -1,14 +1,12 @@
 # Google Cloud Compute Engine (e2-micro) 生产部署编排：
-# FastAPI + React 单容器 + Caddy 自动申请/续期免费 HTTPS 证书
+# 直接拉取 GitHub Actions 预构建镜像（零服务器编译开销）+ Caddy 自动 HTTPS
 #
 # 在项目根目录执行：
-#   SITE_ADDRESS=<你的服务器公网IP>.sslip.io docker compose -f deploy/docker-compose.prod.yml up -d --build
+#   bash deploy/server_setup.sh <你的服务器公网IP>
 
 services:
   app:
-    build:
-      context: ..
-      dockerfile: Dockerfile
+    image: ${APP_IMAGE:-ghcr.io/azusanekoo2/ai-assistant:latest}
     container_name: ai-assistant-app
     env_file:
       - ../backend/.env
@@ -28,7 +26,7 @@ services:
       - "80:80"
       - "443:443"
     environment:
-      - SITE_ADDRESS=${SITE_ADDRESS:?请在启动前设置 SITE_ADDRESS，例如 34.1.2.3.sslip.io}
+      - SITE_ADDRESS=${SITE_ADDRESS:?请在启动前设置 SITE_ADDRESS，例如 34.81.250.76.sslip.io}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ../caddy_data:/data

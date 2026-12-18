@@ -11,7 +11,7 @@ SITE_ADDRESS="${PUBLIC_IP}.sslip.io"
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$PROJECT_DIR"
 
-echo "=== [1/4] 检查并配置 2 GB Swap（防止 1 GB 内存编译前端 OOM）==="
+echo "=== [1/4] 检查并配置 2 GB Swap ==="
 if ! swapon --show | grep -q '/swapfile'; then
   if [ ! -f /swapfile ]; then
     sudo fallocate -l 2G /swapfile
@@ -33,8 +33,6 @@ if ! command -v docker >/dev/null 2>&1; then
   sudo usermod -aG docker "$USER" || true
 fi
 sudo systemctl enable --now docker
-sudo docker --version
-sudo docker compose version
 
 echo "=== [3/4] 校验密钥文件权限 ==="
 if [ ! -f backend/.env ]; then
@@ -44,12 +42,13 @@ fi
 chmod 600 backend/.env
 mkdir -p data caddy_data caddy_config
 
-echo "=== [4/4] 构建并启动应用与 Caddy 自动 HTTPS（首次构建约 2~3 分钟）==="
-sudo env SITE_ADDRESS="$SITE_ADDRESS" docker compose -f deploy/docker-compose.prod.yml up -d --build
+echo "=== [4/4] 拉取 GitHub Actions 预构建镜像并启动 Caddy 自动 HTTPS ==="
+sudo env SITE_ADDRESS="$SITE_ADDRESS" docker compose -f deploy/docker-compose.prod.yml pull
+sudo env SITE_ADDRESS="$SITE_ADDRESS" docker compose -f deploy/docker-compose.prod.yml up -d
+sudo docker image prune -f >/dev/null 2>&1 || true
 
 echo ""
 echo "======================================================"
-echo "部署完成！请等待约 10~20 秒让 Caddy 自动签发 HTTPS 证书。"
-echo "公网 HTTPS 网址：https://${SITE_ADDRESS}"
+echo "部署完成！公网 HTTPS 网址：https://${SITE_ADDRESS}"
 echo "查看实时日志：sudo docker compose -f deploy/docker-compose.prod.yml logs -f"
 echo "======================================================"

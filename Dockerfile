@@ -16,6 +16,8 @@ RUN npm run build
 # ==================== 阶段 2：轻量 Python 运行时（API + 托管静态页） ====================
 FROM python:3.13-slim AS runtime
 
+LABEL org.opencontainers.image.source="https://github.com/azusanekoo2/ai-assistant"
+
 WORKDIR /app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
