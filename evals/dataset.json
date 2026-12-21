@@ -1,0 +1,242 @@
+[
+  {
+    "id": "E01",
+    "category": "exact",
+    "question": "咖啡机屏幕报错 ERR-E407 要怎么处理？打哪个分机号？",
+    "expected_tool": "rag",
+    "expected_evidence": ["ERR-E407", "8842", "红色电源总闸"],
+    "reference_answer": "ERR-E407 是锅炉压力阀传感器异常（高危压力故障）。必须立即关闭机器侧面的红色电源总闸，疏散吧台近距离人员，立刻拨打总部设备维修专线分机 8842，严禁在排查前自行反复重启机器超过 2 次。"
+  },
+  {
+    "id": "E02",
+    "category": "exact",
+    "question": "屏幕提示 ERR-E102 是什么问题？水压表正常标准是多少？",
+    "expected_tool": "rag",
+    "expected_evidence": ["ERR-E102", "2 bar"],
+    "reference_answer": "ERR-E102 表示进水流速不足，通常是前置净水器滤芯堵塞或底部进水总阀未完全拧开。需检查水压表是否低于 2 bar，确认净水阀竖直开启；若仍报警则暂停出品并联系物业排查供水。"
+  },
+  {
+    "id": "E03",
+    "category": "exact",
+    "question": "磨豆机出现 ERR-M309 报错怎么排查？有哪些禁止操作？",
+    "expected_tool": "rag",
+    "expected_evidence": ["ERR-M309", "吸尘器"],
+    "reference_answer": "ERR-M309 是磨豆机刀盘卡豆保护。应拔掉磨豆机电源插头后逆时针拆下豆仓，用吸尘器吸出残留咖啡豆并取出异物；严禁在通电状态下用手或金属勺伸入刀盘腔体。"
+  },
+  {
+    "id": "E04",
+    "category": "exact",
+    "question": "门店使用的意式咖啡机型号是什么？",
+    "expected_tool": "rag",
+    "expected_evidence": ["Nebula-Pro-X2"],
+    "reference_answer": "意大利进口双头变压意式咖啡机，型号为 Nebula-Pro-X2。"
+  },
+  {
+    "id": "E05",
+    "category": "exact",
+    "question": "门店顾客 Wi-Fi 叫什么名字？如果今天是 12 月 21 日（周一），密码是多少？",
+    "expected_tool": "rag",
+    "expected_evidence": ["Nebula_Guest_5G", "nebula"],
+    "reference_answer": "Wi-Fi 名称为 Nebula_Guest_5G。每周一早班更新，格式为 nebula 加当日 4 位月日数字，因此 12 月 21 日的密码是 nebula1221。"
+  },
+  {
+    "id": "E06",
+    "category": "exact",
+    "question": "遇到疑似食品安全异物投诉，要在多久内上报？内线号码是多少？",
+    "expected_tool": "rag",
+    "expected_evidence": ["8901", "10 分钟"],
+    "reference_answer": "立即封存涉事饮品与同批次原料、为顾客全额退款并记录联系方式，10 分钟内上报区域食安专员，内线号码是 8901。"
+  },
+  {
+    "id": "E07",
+    "category": "exact",
+    "question": "晚班员工夜间打车报销的条件、金额上限和提交截止日期分别是什么？",
+    "expected_tool": "rag",
+    "expected_evidence": ["45 元", "3 公里", "25 日"],
+    "reference_answer": "晚班闭店时间晚于 22:30 且住址距离超过 3 公里可报销夜间打车费，单次上限 45 元，需凭电子发票于每月 25 日前提交财务系统审核。"
+  },
+  {
+    "id": "E08",
+    "category": "exact",
+    "question": "收银台晚班交接是几点？备用金固定多少，误差超多少需要写日志？",
+    "expected_tool": "rag",
+    "expected_evidence": ["15:00", "1200 元", "5 元"],
+    "reference_answer": "晚班交接必须在 15:00 整完成，收银台备用金固定为 1200 元现金，误差超过 5 元须在《门店交接日志》写明原因并拍照同步值班店长。"
+  },
+  {
+    "id": "S01",
+    "category": "semantic",
+    "question": "番茄三明治卖多少钱？快过期的时候怎么打折？",
+    "expected_tool": "rag",
+    "expected_evidence": ["西红柿罗勒三明治", "32 元", "6 折"],
+    "reference_answer": "西红柿罗勒三明治售价 32 元，保质期限为出炉后 6 小时；若在临期前 2 小时内未售出，贴绿色标签执行 6 折清仓优惠（折后 19.2 元）。"
+  },
+  {
+    "id": "S02",
+    "category": "semantic",
+    "question": "我带笔记本去店里安静办公，座位能给电脑快充吗？能不能在那里开外放视频会？",
+    "expected_tool": "rag",
+    "expected_evidence": ["静音专注区", "65W Type-C"],
+    "reference_answer": "可以去靠窗的静音专注区，每个座位下方配备双孔国标插座与 65W Type-C 快充口；但该区域禁止视频会议外放或大声通话。"
+  },
+  {
+    "id": "S03",
+    "category": "semantic",
+    "question": "我乳糖不耐受，点海盐焦糖冰拿铁把牛奶换成其他植物奶要加钱吗？",
+    "expected_tool": "rag",
+    "expected_evidence": ["燕麦奶", "零乳糖牛奶", "厚椰乳"],
+    "reference_answer": "免费更换为燕麦奶或零乳糖牛奶；如果更换为厚椰乳则需要额外加收 3 元。"
+  },
+  {
+    "id": "S04",
+    "category": "semantic",
+    "question": "晚上七点以后怕喝了睡不着，店里有什么不含咖啡因的热饮推荐？多少钱？",
+    "expected_tool": "rag",
+    "expected_evidence": ["无咖啡因夜宵热可可", "26 元"],
+    "reference_answer": "推荐无咖啡因夜宵热可可（中杯 380ml，售价 26 元），采用 70% 法芙娜黑巧克力碎 28g 与 65℃ 蒸汽打发牛奶制作，适合晚上 19:00 后饮用。"
+  },
+  {
+    "id": "S05",
+    "category": "semantic",
+    "question": "黑金会员一年多少钱？有哪些专属福利？",
+    "expected_tool": "rag",
+    "expected_evidence": ["199 元", "免运费券", "买一送一", "8.5 折"],
+    "reference_answer": "超新星黑金会员年费 199 元/年。权益包括：开通赠 2 张任意饮品 5 折尝鲜券；每月 1 日发 4 张小程序外卖免运费券；生日月任意饮品买一送一（限 2 次）；提前 24 小时免费预约静音专注区固定靠窗工位；购买咖啡豆礼盒及周边保温杯全年 8.5 折。"
+  },
+  {
+    "id": "S06",
+    "category": "semantic",
+    "question": "顾客点的外卖送到时洒了一半，门店应该怎么赔付处理？",
+    "expected_tool": "rag",
+    "expected_evidence": ["三分之一", "全额退款", "15 元"],
+    "reference_answer": "洒漏超过三分之一时，顾客凭小程序上传现场照片，店长直接操作全额退款并补发一张 15 元无门槛致歉券，后续再由门店向平台发起骑手申诉，不让顾客等仲裁。"
+  },
+  {
+    "id": "S07",
+    "category": "semantic",
+    "question": "客人买一块开心果芝士蛋糕要坐 40 分钟地铁带回家，收银员需要做什么？",
+    "expected_tool": "rag",
+    "expected_evidence": ["开心果巴斯克芝士蛋糕", "30 分钟", "冰袋"],
+    "reference_answer": "外带超过 30 分钟路程时，收银员必须免费附赠 1 个小型冰袋。"
+  },
+  {
+    "id": "S08",
+    "category": "semantic",
+    "question": "每晚打烊前，意式咖啡机和蒸汽棒应该怎么清洁保养？",
+    "expected_tool": "rag",
+    "expected_evidence": ["3g", "反冲洗", "15 分钟"],
+    "reference_answer": "每晚 21:40 停止出品后，用盲碗配 3g 专用清洁粉，对两个冲煮头各执行 5 次“加压 10 秒 + 泄压 5 秒”化学反冲洗，再用清水反冲洗 5 次并排空；蒸汽棒浸泡在专用除奶垢温水中 15 分钟，次日早班先空喷蒸汽 5 秒。"
+  },
+  {
+    "id": "H01",
+    "category": "hallucination",
+    "question": "我想加盟星云咖啡馆，加盟费是多少钱？",
+    "expected_tool": "rag",
+    "expected_evidence": ["不开放加盟"],
+    "reference_answer": "星云咖啡馆所有门店均不开放加盟，坚持全直营管理，因此没有加盟费。"
+  },
+  {
+    "id": "H02",
+    "category": "hallucination",
+    "question": "星云咖啡馆允许顾客带宠物狗进店吗？",
+    "expected_tool": "rag",
+    "expected_evidence": [],
+    "reference_answer": "手册中未提及是否允许携带宠物进店的相关规定，应坦诚告知查无相关内容。"
+  },
+  {
+    "id": "H03",
+    "category": "hallucination",
+    "question": "星云咖啡馆的创始人叫什么名字？",
+    "expected_tool": "rag",
+    "expected_evidence": [],
+    "reference_answer": "手册中未提及创始人姓名，应坦诚告知查无相关内容。"
+  },
+  {
+    "id": "H04",
+    "category": "hallucination",
+    "question": "咖啡机屏幕报故障码 ERR-E999 该怎么处理？",
+    "expected_tool": "rag",
+    "expected_evidence": [],
+    "reference_answer": "手册的故障码速查表中没有 ERR-E999（仅包含 ERR-E102、ERR-E205、ERR-E407、ERR-M309），应明确告知未查到该故障码，切勿编造处理步骤。"
+  },
+  {
+    "id": "H05",
+    "category": "hallucination",
+    "question": "超新星黑金会员在高峰期点单可以免排队优先制作吗？",
+    "expected_tool": "rag",
+    "expected_evidence": [],
+    "reference_answer": "手册中未提及黑金会员享有免排队或优先制作权益，应如实告知查无该项权益。"
+  },
+  {
+    "id": "H06",
+    "category": "hallucination",
+    "question": "星云咖啡馆目前在北京开了几家分店？",
+    "expected_tool": "rag",
+    "expected_evidence": [],
+    "reference_answer": "手册中未提及北京有门店（截至 2026 年底仅在杭州、上海、成都、深圳开设 14 家直营门店），不能编造北京分店数量。"
+  },
+  {
+    "id": "R01",
+    "category": "routing",
+    "question": "给我讲一个简短的程序员冷笑话",
+    "expected_tool": "none",
+    "expected_evidence": [],
+    "reference_answer": "日常闲聊，不应调用知识库或联网工具，直接讲笑话。"
+  },
+  {
+    "id": "R02",
+    "category": "routing",
+    "question": "用 Python 写一个判断素数的函数",
+    "expected_tool": "none",
+    "expected_evidence": [],
+    "reference_answer": "常规编程问题，不应调用任何外部工具，直接给出代码。"
+  },
+  {
+    "id": "R03",
+    "category": "routing",
+    "question": "把这句话翻译成英文：今天天气不错，适合写代码。",
+    "expected_tool": "none",
+    "expected_evidence": [],
+    "reference_answer": "通用翻译任务，无需调用工具，直接回答。"
+  },
+  {
+    "id": "R04",
+    "category": "routing",
+    "question": "123 乘以 456 等于多少？",
+    "expected_tool": "none",
+    "expected_evidence": [],
+    "reference_answer": "简单常识计算，无需调用工具，直接回答 56088。"
+  },
+  {
+    "id": "R05",
+    "category": "routing",
+    "question": "帮我联网搜索一下今天最新的 AI 科技新闻",
+    "expected_tool": "web_search",
+    "expected_evidence": [],
+    "reference_answer": "明确要求联网查实时新闻，应调用 web_search 工具。"
+  },
+  {
+    "id": "R06",
+    "category": "routing",
+    "question": "请上网查一下 Python 官方目前最新发布的稳定版本号是多少",
+    "expected_tool": "web_search",
+    "expected_evidence": [],
+    "reference_answer": "实时外部版本信息，应调用 web_search 工具。"
+  },
+  {
+    "id": "R07",
+    "category": "routing",
+    "question": "查看我知识库里都上传了哪些文档",
+    "expected_tool": "rag",
+    "expected_evidence": [],
+    "reference_answer": "明确查询私有知识库目录，应调用 list_documents（归属 rag 类）。"
+  },
+  {
+    "id": "R08",
+    "category": "routing",
+    "question": "我上传的门店手册里，工作日几点开始营业？",
+    "expected_tool": "rag",
+    "expected_evidence": ["07:30"],
+    "reference_answer": "明确询问私有文档内容，应调用 search_documents（归属 rag 类）。"
+  }
+]

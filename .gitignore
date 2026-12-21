@@ -26,8 +26,9 @@ caddy_config/
 frontend/node_modules/
 frontend/dist/
 
-# 临时命令封装脚本
+# 临时命令封装脚本与评测原始明细
 _run_*.py
+evals/results_latest.json
 
 # 操作系统与编辑器杂项
 .DS_Store

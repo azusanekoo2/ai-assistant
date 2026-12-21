@@ -36,7 +36,20 @@ flowchart LR
 - [x] **阶段 2**：SQLite 会话持久化、左侧历史会话栏与多轮对话记忆
 - [x] **阶段 3**：Agentic Hybrid RAG 个人文档知识库与原文引用卡片
 - [x] **阶段 4**：多用户 JWT 鉴权、Token 用量统计、Docker 单容器打包与 GCP 公网 HTTPS 上线
-- [x] **阶段 5**：Markdown 代码高亮一键复制、联网搜索与网页精读（防 SSRF）、架构文档与开源整理
+- [x] **阶段 5**：Markdown 代码高亮一键复制、联网搜索与网页精读（防 SSRF）、暗色 UI 重设计、会话搜索与 GitHub Actions 自动构建
+- [x] **阶段 6**：AI Evals 自动化评测体系（30 题黄金考卷、3 策略检索消融实验与 LLM-as-a-Judge 忠实度裁判）
+
+## AI Evals 实测指标
+
+基于 30 题黄金评测集（精确编号 8 + 语义改写 8 + 防幻觉陷阱 6 + 多工具路由 8）的真实运行结果（详见 [docs/eval-report.md](docs/eval-report.md)）：
+
+| 评测维度 | 指标 | 实测结果 |
+| :--- | :--- | :---: |
+| **混合检索 RRF** | Hit@4 / MRR@4（对比纯向量 MRR 0.958） | **100.0%** / **0.969** |
+| **端到端回答正确率** | LLM-as-a-Judge Correctness | **100.0%** (22/22) |
+| **防幻觉忠实度** | LLM-as-a-Judge Faithfulness | **95.5%** (21/22) |
+| **防幻觉专项陷阱** | 查无内容拒绝编造率 | **100.0%** (6/6) |
+| **多工具路由准确率** | RAG / 联网搜索 / 直接回复选择 | **100.0%** (30/30) |
 
 ## 快速开始
 
@@ -75,6 +88,8 @@ docker compose up -d --build
 详见保姆级部署手册：[docs/deploy-gcp.md](docs/deploy-gcp.md)（支持通过 `deploy/server_setup.sh <公网IP>` 一键完成 Swap、Docker 与 Caddy 自动 HTTPS 配置）。
 
 ## 项目文档
+- [AI Evals 自动化评测报告](docs/eval-report.md)
+- [界面设计规范](DESIGN.md)
 - [系统架构与安全设计](docs/architecture.md)
 - [初始技术选型决策](docs/decisions-tech-stack.md)
 - [阶段 4 鉴权与容器化决策](docs/decisions-stage4.md)
