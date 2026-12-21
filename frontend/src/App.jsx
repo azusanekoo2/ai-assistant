@@ -4,7 +4,6 @@ import {
   BookOpen,
   ChevronDown,
   ChevronRight,
-  Coins,
   ExternalLink,
   FileText,
   Globe,
@@ -12,12 +11,13 @@ import {
   LogOut,
   MessageSquare,
   PanelLeft,
-  Plus,
-  RefreshCw,
+  PanelLeftClose,
   Search,
   Square,
+  SquarePen,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react'
 import {
   checkBackendHealth,
@@ -38,9 +38,9 @@ import AuthPage from './components/AuthPage'
 import MarkdownRenderer from './components/MarkdownRenderer'
 
 const SAMPLE_PROMPTS = [
-  '帮我联网搜索今天最新的 AI 科技新闻，并用表格整理 3 条要点',
-  '看看我知识库里目前上传了哪些资料？',
-  '用 Python 写一段极简快速排序，并用 Markdown 解释时间复杂度',
+  '联网搜索今天最新的 AI 科技动态，用表格整理 3 条要点',
+  '看看我上传的文档里有哪些内容',
+  '用 Python 写一段极简快速排序并说明复杂度',
 ]
 
 const EMPTY_USAGE = {
@@ -53,40 +53,44 @@ function formatTokenCount(num) {
   return Number(num || 0).toLocaleString('zh-CN')
 }
 
-/** 可展开核对原文的知识库片段 + 联网网页统一引用来源卡片 */
+/** 暗色可展开知识库片段与网页参考来源 */
 function SourcesCard({ sources }) {
   const [open, setOpen] = useState(false)
   if (!sources || sources.length === 0) return null
 
   const docCount = sources.filter((s) => s.type !== 'web').length
   const webCount = sources.filter((s) => s.type === 'web').length
-  const summaryParts = []
-  if (docCount > 0) summaryParts.push(`${docCount} 个知识库片段`)
-  if (webCount > 0) summaryParts.push(`${webCount} 个网页来源`)
+  const label =
+    docCount > 0 && webCount > 0
+      ? `参考了 ${docCount} 处文档片段与 ${webCount} 个网页`
+      : webCount > 0
+        ? `参考了 ${webCount} 个网页来源`
+        : `参考了 ${docCount} 处文档片段`
 
   return (
-    <div className="mb-2.5 rounded-xl border border-[#E7E4DC] bg-[#FAF9F6] text-xs">
+    <div className="mb-3 rounded-xl border border-[#303030] bg-[#1B1B1B] text-xs">
       <button
+        type="button"
         onClick={() => setOpen((prev) => !prev)}
-        className="flex w-full items-center justify-between px-3 py-2 text-left text-[#57534A] transition hover:text-[#1C1B18]"
+        className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-[#D4D4D4] transition-colors hover:text-white"
       >
-        <span className="flex items-center gap-1.5 font-medium">
+        <span className="flex items-center gap-2 font-medium">
           {webCount > 0 && docCount === 0 ? (
-            <Globe className="h-3.5 w-3.5 text-[#7A756B]" />
+            <Globe className="h-3.5 w-3.5 text-[#9B9B9B]" />
           ) : (
-            <BookOpen className="h-3.5 w-3.5 text-[#7A756B]" />
+            <BookOpen className="h-3.5 w-3.5 text-[#9B9B9B]" />
           )}
-          <span>参考了 {summaryParts.join(' · ')}（点击核对来源）</span>
+          <span>{label}</span>
         </span>
         {open ? (
-          <ChevronDown className="h-3.5 w-3.5 text-[#8C877D]" />
+          <ChevronDown className="h-3.5 w-3.5 text-[#9B9B9B]" />
         ) : (
-          <ChevronRight className="h-3.5 w-3.5 text-[#8C877D]" />
+          <ChevronRight className="h-3.5 w-3.5 text-[#9B9B9B]" />
         )}
       </button>
 
       {open && (
-        <div className="flex flex-col gap-2 border-t border-[#ECEAE3] p-3">
+        <div className="space-y-2 border-t border-[#2E2E2E] p-3">
           {sources.map((src, idx) => {
             if (src.type === 'web') {
               const safeUrl =
@@ -94,31 +98,29 @@ function SourcesCard({ sources }) {
               return (
                 <div
                   key={`web-${src.url || idx}-${idx}`}
-                  className="rounded-lg border border-[#E7E4DC] bg-white p-2.5"
+                  className="rounded-lg bg-[#242424] p-3"
                 >
-                  <div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
+                  <div className="mb-1 flex items-center justify-between gap-2">
                     {safeUrl ? (
                       <a
                         href={safeUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="flex min-w-0 items-center gap-1.5 font-medium text-[#2563EB] hover:underline"
+                        className="flex min-w-0 items-center gap-1.5 font-medium text-[#7AB7FF] hover:underline"
                       >
-                        <Globe className="h-3 w-3 shrink-0" />
+                        <Globe className="h-3.5 w-3.5 shrink-0" />
                         <span className="truncate">{src.title || safeUrl}</span>
                         <ExternalLink className="h-3 w-3 shrink-0" />
                       </a>
                     ) : (
-                      <span className="truncate font-medium text-[#1C1B18]">
+                      <span className="truncate font-medium text-[#ECECEC]">
                         {src.title}
                       </span>
                     )}
-                    <span className="shrink-0 rounded bg-[#F5F3EE] px-1.5 py-0.5 text-[10px] text-[#7A756B]">
-                      网页
-                    </span>
+                    <span className="shrink-0 text-[#9B9B9B]">网页</span>
                   </div>
                   {src.content && (
-                    <p className="line-clamp-3 whitespace-pre-wrap leading-relaxed text-[#44413A]">
+                    <p className="line-clamp-3 leading-relaxed text-[#B4B4B4]">
                       {src.content}
                     </p>
                   )}
@@ -129,18 +131,17 @@ function SourcesCard({ sources }) {
             return (
               <div
                 key={`doc-${src.doc_id}-${src.chunk_index}-${idx}`}
-                className="rounded-lg border border-[#E7E4DC] bg-white p-2.5"
+                className="rounded-lg bg-[#242424] p-3"
               >
-                <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#7A756B]">
-                  <span className="font-medium text-[#1C1B18]">
-                    {src.filename} · #片段{src.chunk_index}
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[#9B9B9B]">
+                  <span className="font-medium text-[#ECECEC]">
+                    {src.filename}（片段 {src.chunk_index}）
                   </span>
                   <span>
-                    语义 {Math.round((src.vector_score || 0) * 100)}% · 关键词{' '}
-                    {Math.round((src.keyword_score || 0) * 100)}%
+                    相关度 {Math.round((src.vector_score || 0) * 100)}%
                   </span>
                 </div>
-                <p className="line-clamp-4 whitespace-pre-wrap leading-relaxed text-[#44413A]">
+                <p className="line-clamp-4 whitespace-pre-wrap leading-relaxed text-[#B4B4B4]">
                   {src.content}
                 </p>
               </div>
@@ -153,14 +154,14 @@ function SourcesCard({ sources }) {
 }
 
 export default function App() {
-  // ===== 阶段 4：登录态与 Token 统计 =====
   const [authChecking, setAuthChecking] = useState(true)
   const [authNotice, setAuthNotice] = useState('')
   const [user, setUser] = useState(null)
   const [usage, setUsage] = useState(EMPTY_USAGE)
 
-  // ===== 会话与知识库状态 =====
   const [sessions, setSessions] = useState([])
+  const [sessionQuery, setSessionQuery] = useState('')
+  const [isSearchingSessions, setIsSearchingSessions] = useState(false)
   const [currentSessionId, setCurrentSessionId] = useState(null)
   const [documents, setDocuments] = useState([])
   const [isUploading, setIsUploading] = useState(false)
@@ -169,7 +170,6 @@ export default function App() {
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
   )
 
-  // ===== 对话主线状态 =====
   const [messages, setMessages] = useState([])
   const [input, setInput] = useState('')
   const [isStreaming, setIsStreaming] = useState(false)
@@ -187,6 +187,7 @@ export default function App() {
   const resetWorkspaceState = () => {
     abortControllerRef.current?.abort()
     setSessions([])
+    setSessionQuery('')
     setCurrentSessionId(null)
     setDocuments([])
     setMessages([])
@@ -203,7 +204,6 @@ export default function App() {
     setAuthNotice(notice)
   }
 
-  // 注册全局 401 处理：Token 失效时平滑退出并提示重新登录
   useEffect(() => {
     setUnauthorizedHandler((detail) => {
       resetWorkspaceState()
@@ -211,6 +211,16 @@ export default function App() {
       setAuthNotice(detail || '登录状态已过期，请重新登录')
     })
     return () => setUnauthorizedHandler(null)
+  }, [])
+
+  useEffect(() => {
+    const handleResize = () => {
+      if (window.innerWidth < 768) {
+        setSidebarOpen(false)
+      }
+    }
+    window.addEventListener('resize', handleResize)
+    return () => window.removeEventListener('resize', handleResize)
   }, [])
 
   const upsertSessionToTop = (session) => {
@@ -260,7 +270,6 @@ export default function App() {
     }
   }
 
-  /** 加载当前登录用户的会话、文档与最新 Token 用量 */
   const loadWorkspaceData = async () => {
     const [meData, sessionList, docList] = await Promise.all([
       fetchCurrentUser(),
@@ -280,7 +289,6 @@ export default function App() {
     }
   }
 
-  // 页面启动：检查后端健康 + 若本地有 JWT 则自动恢复登录态
   const bootstrapApp = async () => {
     setAuthChecking(true)
     const healthy = await loadHealth()
@@ -294,7 +302,7 @@ export default function App() {
     try {
       await loadWorkspaceData()
     } catch {
-      // 401 已由全局回调清理；其他网络错误保持在登录页即可
+      // 401 已由全局回调清理
     } finally {
       setAuthChecking(false)
     }
@@ -307,6 +315,32 @@ export default function App() {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages])
+
+  // 会话搜索防抖：同时检索标题与消息正文
+  useEffect(() => {
+    if (!user) return
+    let cancelled = false
+    const timer = setTimeout(async () => {
+      setIsSearchingSessions(true)
+      try {
+        const list = await fetchSessions(sessionQuery)
+        if (!cancelled) {
+          setSessions(list)
+        }
+      } catch {
+        // 401 已由全局拦截处理
+      } finally {
+        if (!cancelled) {
+          setIsSearchingSessions(false)
+        }
+      }
+    }, 200)
+
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [sessionQuery, user])
 
   const handleAuthSuccess = async (authData) => {
     setStoredToken(authData.token)
@@ -328,7 +362,7 @@ export default function App() {
         setMessages([])
       }
     } catch {
-      // 交由统一错误态处理
+      // ignore
     }
   }
 
@@ -362,7 +396,6 @@ export default function App() {
       const remaining = sessions.filter((item) => item.id !== sessionId)
       setSessions(remaining)
 
-      // 删除会话后同步刷新一次累计 Token 统计
       fetchCurrentUser()
         .then((me) => setUsage(me.usage || EMPTY_USAGE))
         .catch(() => {})
@@ -494,7 +527,7 @@ export default function App() {
             msg.id === assistantId
               ? {
                   ...msg,
-                  content: msg.content || `出错了：${err.message}`,
+                  content: msg.content || `请求失败：${err.message}`,
                   isError: true,
                 }
               : msg,
@@ -525,17 +558,15 @@ export default function App() {
     }
   }
 
-  // 启动校验登录态时的极简过渡
   if (authChecking) {
     return (
-      <div className="flex h-screen items-center justify-center bg-[#F8F7F4] text-sm text-[#7A756B]">
-        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-        <span>正在恢复工作台...</span>
+      <div className="flex h-screen items-center justify-center bg-[#212121] text-sm text-[#9B9B9B]">
+        <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#ECECEC]" />
+        <span>正在加载</span>
       </div>
     )
   }
 
-  // 未登录时渲染登录 / 注册页
   if (!user) {
     return (
       <AuthPage
@@ -546,61 +577,100 @@ export default function App() {
     )
   }
 
-  const statusBadge = {
-    checking: { dot: 'bg-amber-400', text: '检测后端中...' },
-    ok: { dot: 'bg-emerald-500', text: `已连接 · ${backendInfo.model}` },
-    no_key: { dot: 'bg-amber-500', text: '未配置 DeepSeek Key' },
-    offline: { dot: 'bg-rose-500', text: '后端未启动' },
-  }[backendInfo.status]
-
   const currentSession = sessions.find((s) => s.id === currentSessionId)
 
   return (
-    <div className="flex h-screen bg-[#F8F7F4] text-[#1C1B18]">
-      {/* 左侧边栏：历史会话 + 个人知识库 + 账号与 Token 用量 */}
+    <div className="flex h-screen bg-[#212121] text-[#ECECEC]">
+      {/* 移动端侧栏遮罩 */}
       {sidebarOpen && (
-        <aside className="flex w-68 shrink-0 flex-col border-r border-[#E7E4DC] bg-[#F2F0EA]">
-          <div className="p-3">
+        <div
+          onClick={() => setSidebarOpen(false)}
+          className="fixed inset-0 z-20 bg-black/60 md:hidden"
+        />
+      )}
+
+      {/* 左侧边栏（仿 ChatGPT 暗色 #171717）：收起按钮位于侧边栏内部顶部右侧 */}
+      {sidebarOpen && (
+        <aside className="fixed inset-y-0 left-0 z-30 flex w-[260px] shrink-0 flex-col bg-[#171717] md:static">
+          {/* 侧边栏顶行：收起按钮在侧边栏内部，紧邻新对话图标 */}
+          <div className="flex h-13 items-center justify-between px-3">
             <button
-              onClick={handleNewChat}
-              className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#DCD8CE] bg-white px-3 py-2 text-xs font-medium text-[#1C1B18] shadow-2xs transition hover:border-[#BDB8AC] hover:bg-[#FAF9F6]"
+              type="button"
+              onClick={() => setSidebarOpen(false)}
+              title="收起侧边栏"
+              className="rounded-lg p-2 text-[#B4B4B4] transition-colors hover:bg-[#2F2F2F] hover:text-white"
             >
-              <Plus className="h-3.5 w-3.5" />
-              <span>新建对话</span>
+              <PanelLeftClose className="h-4.5 w-4.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleNewChat}
+              title="新对话"
+              className="rounded-lg p-2 text-[#B4B4B4] transition-colors hover:bg-[#2F2F2F] hover:text-white"
+            >
+              <SquarePen className="h-4.5 w-4.5" />
             </button>
           </div>
 
-          {/* 历史会话区 */}
-          <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-            <div className="px-2 pb-1.5 text-[11px] font-medium text-[#8C877D]">
-              历史会话（{sessions.length}）
+          {/* 搜索会话框 */}
+          <div className="px-2.5 pb-2">
+            <div className="flex items-center gap-2 rounded-lg border border-[#2B2B2B] bg-[#212121] px-2.5 py-1.5 transition-colors focus-within:border-[#4A4A4A]">
+              <Search className="h-3.5 w-3.5 shrink-0 text-[#8E8E8E]" />
+              <input
+                type="text"
+                value={sessionQuery}
+                onChange={(e) => setSessionQuery(e.target.value)}
+                placeholder="搜索对话"
+                className="w-full min-w-0 bg-transparent text-xs text-[#ECECEC] placeholder-[#7A7A7A] focus:outline-none"
+              />
+              {sessionQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSessionQuery('')}
+                  title="清空搜索"
+                  className="shrink-0 rounded p-0.5 text-[#8E8E8E] transition-colors hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* 历史会话列表 */}
+          <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+            <div className="flex items-center justify-between px-2.5 pt-1 pb-2 text-xs font-medium text-[#8E8E8E]">
+              <span>{sessionQuery.trim() ? '搜索结果' : '对话记录'}</span>
+              {isSearchingSessions && (
+                <Loader2 className="h-3 w-3 animate-spin text-[#8E8E8E]" />
+              )}
             </div>
             {sessions.length === 0 ? (
-              <p className="px-2 py-3 text-xs text-[#9B968C]">
-                暂无历史记录，发一句消息试试看
+              <p className="px-2.5 py-2 text-xs text-[#7A7A7A]">
+                {sessionQuery.trim() ? '未找到相关对话' : '暂无对话记录'}
               </p>
             ) : (
-              <div className="flex flex-col gap-1">
+              <div className="space-y-0.5">
                 {sessions.map((session) => {
                   const active = session.id === currentSessionId
                   return (
                     <div
                       key={session.id}
                       onClick={() => selectSession(session.id)}
-                      className={`group flex cursor-pointer items-center justify-between rounded-xl px-2.5 py-2 text-xs transition ${
+                      className={`group flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-sm transition-colors ${
                         active
-                          ? 'bg-white font-medium text-[#1C1B18] shadow-2xs'
-                          : 'text-[#57534A] hover:bg-[#E8E5DC]'
+                          ? 'bg-[#2F2F2F] text-white'
+                          : 'text-[#DCDCDC] hover:bg-[#242424]'
                       }`}
                     >
                       <div className="flex min-w-0 items-center gap-2">
-                        <MessageSquare className="h-3.5 w-3.5 shrink-0 text-[#8C877D]" />
+                        <MessageSquare className="h-3.5 w-3.5 shrink-0 text-[#8E8E8E]" />
                         <span className="truncate">{session.title}</span>
                       </div>
                       <button
+                        type="button"
                         onClick={(e) => handleDeleteSession(e, session.id)}
-                        title="删除会话"
-                        className="ml-1 shrink-0 rounded-md p-1 text-[#9B968C] opacity-0 transition hover:bg-rose-50 hover:text-rose-600 group-hover:opacity-100"
+                        title="删除对话"
+                        className="ml-1 shrink-0 rounded-md p-1 text-[#8E8E8E] opacity-0 transition-opacity hover:text-rose-400 group-hover:opacity-100"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -611,12 +681,11 @@ export default function App() {
             )}
           </div>
 
-          {/* 个人知识库面板 */}
-          <div className="flex max-h-[36%] flex-col border-t border-[#E2DFD7] bg-[#ECEAE3]/70 p-3">
+          {/* 文档资料区 */}
+          <div className="flex max-h-[34%] flex-col border-t border-[#262626] px-3 py-3">
             <div className="mb-2 flex items-center justify-between">
-              <span className="flex items-center gap-1.5 text-xs font-medium text-[#44413A]">
-                <BookOpen className="h-3.5 w-3.5 text-[#7A756B]" />
-                <span>知识库（{documents.length}）</span>
+              <span className="text-xs font-medium text-[#8E8E8E]">
+                文档资料（{documents.length}）
               </span>
 
               <input
@@ -627,63 +696,60 @@ export default function App() {
                 className="hidden"
               />
               <button
+                type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={isUploading}
-                className="flex items-center gap-1 rounded-lg border border-[#D5D1C8] bg-white px-2 py-1 text-[11px] font-medium text-[#1C1B18] transition hover:border-[#BDB8AC] disabled:opacity-60"
+                className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-[#DCDCDC] transition-colors hover:bg-[#2F2F2F] hover:text-white disabled:opacity-50"
               >
                 {isUploading ? (
                   <>
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                    <span>向量化中...</span>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>处理中</span>
                   </>
                 ) : (
                   <>
-                    <Upload className="h-3 w-3" />
-                    <span>上传资料</span>
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>上传</span>
                   </>
                 )}
               </button>
             </div>
 
             {backendInfo.status === 'ok' && !backendInfo.embeddingConfigured && (
-              <p className="mb-2 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] leading-relaxed text-amber-800">
-                请先配置 Gemini Embedding Key 并重启后端，即可上传并向量化文档。
+              <p className="mb-2 rounded-lg bg-amber-500/10 px-2.5 py-2 text-xs text-amber-300">
+                未配置向量模型密钥，暂无法上传文档。
               </p>
             )}
 
             {uploadError && (
-              <p className="mb-2 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1.5 text-[11px] leading-relaxed text-rose-700">
+              <p className="mb-2 rounded-lg bg-rose-500/10 px-2.5 py-2 text-xs text-rose-300">
                 {uploadError}
               </p>
             )}
 
             <div className="flex-1 overflow-y-auto">
               {documents.length === 0 ? (
-                <p className="py-1.5 text-[11px] leading-relaxed text-[#8C877D]">
-                  支持 .md / .txt / .pdf。上传后提问，AI 会自动判断是否检索你的资料。
+                <p className="py-1 text-xs leading-relaxed text-[#7A7A7A]">
+                  支持 .md / .txt / .pdf，上传后提问会自动检索。
                 </p>
               ) : (
-                <div className="flex flex-col gap-1">
+                <div className="space-y-0.5">
                   {documents.map((doc) => (
                     <div
                       key={doc.id}
-                      className="group flex items-center justify-between rounded-lg bg-white/80 px-2 py-1.5 text-[11px] text-[#44413A]"
+                      className="group flex items-center justify-between rounded-lg px-2 py-1.5 text-xs text-[#D4D4D4] hover:bg-[#242424]"
                     >
                       <div className="flex min-w-0 items-center gap-1.5">
-                        <FileText className="h-3.5 w-3.5 shrink-0 text-[#8C877D]" />
-                        <span className="truncate font-medium">
-                          {doc.filename}
-                        </span>
-                        <span className="shrink-0 text-[10px] text-[#8C877D]">
-                          {doc.chunk_count}块
-                        </span>
+                        <FileText className="h-3.5 w-3.5 shrink-0 text-[#8E8E8E]" />
+                        <span className="truncate">{doc.filename}</span>
                       </div>
                       <button
+                        type="button"
                         onClick={() => handleDeleteDoc(doc.id)}
                         title="删除文档"
-                        className="ml-1 shrink-0 rounded p-0.5 text-[#9B968C] opacity-0 transition hover:bg-rose-50 hover:text-rose-600 group-hover:opacity-100"
+                        className="ml-1 shrink-0 rounded p-0.5 text-[#8E8E8E] opacity-0 transition-opacity hover:text-rose-400 group-hover:opacity-100"
                       >
-                        <Trash2 className="h-3 w-3" />
+                        <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   ))}
@@ -692,42 +758,35 @@ export default function App() {
             </div>
           </div>
 
-          {/* 阶段 4 新增：底部账号与累计 Token 统计栏 */}
-          <div className="border-t border-[#E2DFD7] bg-[#ECEAE3] p-3">
-            <div className="mb-2 flex items-center justify-between rounded-lg bg-white/80 px-2.5 py-1.5 text-[11px]">
-              <span className="flex items-center gap-1.5 text-[#6B675E]">
-                <Coins className="h-3.5 w-3.5 text-[#8C877D]" />
-                <span>累计 Token</span>
-              </span>
+          {/* 底部账号与用量栏 */}
+          <div className="border-t border-[#262626] px-3 py-3">
+            <div className="mb-2.5 flex items-center justify-between text-xs text-[#8E8E8E]">
+              <span>累计用量</span>
               <span
                 title={`输入 ${formatTokenCount(usage.prompt_tokens)} / 输出 ${formatTokenCount(usage.completion_tokens)}`}
-                className="font-medium text-[#1C1B18] tabular-nums"
+                className="font-medium text-[#DCDCDC] tabular-nums"
               >
-                {formatTokenCount(usage.total_tokens)}
+                {formatTokenCount(usage.total_tokens)} tokens
               </span>
             </div>
 
-            <div className="flex items-center justify-between gap-2 px-0.5">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
-                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#1C1B18] text-xs font-medium text-[#F8F7F4] uppercase">
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#2F2F2F] text-xs font-medium text-[#ECECEC] uppercase">
                   {user.username.slice(0, 1)}
                 </div>
-                <div className="min-w-0">
-                  <div className="truncate text-xs font-medium text-[#1C1B18]">
-                    {user.username}
-                  </div>
-                  <div className="text-[10px] text-[#8C877D]">
-                    独立私有空间
-                  </div>
-                </div>
+                <span className="truncate text-sm font-medium text-[#ECECEC]">
+                  {user.username}
+                </span>
               </div>
 
               <button
+                type="button"
                 onClick={() => handleLogout('')}
                 title="退出登录"
-                className="flex shrink-0 items-center gap-1 rounded-lg border border-[#D5D1C8] bg-white px-2 py-1 text-[11px] text-[#57534A] transition hover:border-rose-300 hover:text-rose-600"
+                className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-[#9B9B9B] transition-colors hover:bg-[#2F2F2F] hover:text-white"
               >
-                <LogOut className="h-3 w-3" />
+                <LogOut className="h-3.5 w-3.5" />
                 <span>退出</span>
               </button>
             </div>
@@ -735,56 +794,71 @@ export default function App() {
         </aside>
       )}
 
-      {/* 右侧主聊天区域 */}
+      {/* 右侧主区（ChatGPT 暗色 #212121） */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="border-b border-[#E7E4DC] bg-[#F8F7F4]/90 backdrop-blur">
-          <div className="mx-auto flex max-w-3xl items-center justify-between px-4 py-3">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <button
-                onClick={() => setSidebarOpen((prev) => !prev)}
-                title={sidebarOpen ? '收起侧边栏' : '展开侧边栏'}
-                className="rounded-lg p-1.5 text-[#6B675E] transition hover:bg-[#ECEAE3] hover:text-[#1C1B18]"
-              >
-                <PanelLeft className="h-4 w-4" />
-              </button>
-              <h1 className="truncate text-sm font-semibold tracking-tight">
-                {currentSession ? currentSession.title : 'AI 知识助手'}
-              </h1>
-              <span className="hidden shrink-0 rounded-full border border-[#E2DFD7] bg-white px-2 py-0.5 text-[11px] text-[#6B675E] sm:inline-block">
-                Multi-Tool RAG
-              </span>
-            </div>
-
-            <button
-              onClick={handleRefresh}
-              title="刷新后端连接、会话、知识库与 Token 统计"
-              className="flex shrink-0 items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-2.5 py-1 text-xs text-[#57534A] transition hover:border-[#CBC6BA]"
-            >
-              <span className={`h-2 w-2 rounded-full ${statusBadge.dot}`} />
-              <span>{statusBadge.text}</span>
-              <RefreshCw className="h-3 w-3 text-[#8C877D]" />
-            </button>
+        <header className="flex h-13 items-center justify-between px-4">
+          <div className="flex min-w-0 items-center gap-1.5">
+            {/* 仅在侧边栏收起时，主区左上角才出现展开按钮与快捷新对话 */}
+            {!sidebarOpen && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setSidebarOpen(true)}
+                  title="展开侧边栏"
+                  className="rounded-lg p-2 text-[#B4B4B4] transition-colors hover:bg-[#2F2F2F] hover:text-white"
+                >
+                  <PanelLeft className="h-4.5 w-4.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleNewChat}
+                  title="新对话"
+                  className="rounded-lg p-2 text-[#B4B4B4] transition-colors hover:bg-[#2F2F2F] hover:text-white"
+                >
+                  <SquarePen className="h-4.5 w-4.5" />
+                </button>
+              </>
+            )}
+            <h1 className="truncate px-1 text-sm font-medium text-[#D4D4D4]">
+              {currentSession ? currentSession.title : '知识助手'}
+            </h1>
           </div>
+
+          {backendInfo.status === 'offline' && (
+            <button
+              type="button"
+              onClick={handleRefresh}
+              className="rounded-lg bg-rose-500/15 px-2.5 py-1 text-xs font-medium text-rose-300 hover:bg-rose-500/25"
+            >
+              服务未连接，点击重试
+            </button>
+          )}
+          {backendInfo.status === 'no_key' && (
+            <button
+              type="button"
+              onClick={handleRefresh}
+              className="rounded-lg bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-300 hover:bg-amber-500/25"
+            >
+              未配置模型密钥
+            </button>
+          )}
         </header>
 
         <main className="flex-1 overflow-y-auto px-4 py-6">
-          <div className="mx-auto flex max-w-3xl flex-col gap-5">
+          <div className="mx-auto flex max-w-3xl flex-col gap-7">
             {messages.length === 0 ? (
-              <div className="mt-14 flex flex-col items-center text-center">
-                <h2 className="text-2xl font-semibold tracking-tight text-[#1C1B18]">
-                  你好，{user.username}
+              <div className="mt-16 flex flex-col items-center text-center">
+                <h2 className="text-[22px] font-semibold tracking-tight text-white">
+                  有什么可以帮你的，{user.username}？
                 </h2>
-                <p className="mt-2 max-w-md text-sm leading-relaxed text-[#6B675E]">
-                  支持私有知识库混合检索、自主联网搜索与网页精读，以及 Markdown 代码高亮。左下角可随时上传你的
-                  .md / .txt / .pdf 资料。
-                </p>
 
-                <div className="mt-8 grid w-full max-w-xl gap-2.5 sm:grid-cols-3">
+                <div className="mt-7 grid w-full max-w-2xl gap-2.5 sm:grid-cols-3">
                   {SAMPLE_PROMPTS.map((prompt) => (
                     <button
                       key={prompt}
+                      type="button"
                       onClick={() => handleSend(prompt)}
-                      className="rounded-xl border border-[#E5E2DA] bg-white p-3.5 text-left text-xs leading-relaxed text-[#44413A] transition hover:border-[#BDB8AC] hover:shadow-xs"
+                      className="rounded-2xl border border-[#343434] bg-[#2A2A2A]/60 p-3.5 text-left text-xs leading-relaxed text-[#D4D4D4] transition-colors hover:border-[#4A4A4A] hover:bg-[#2F2F2F]"
                     >
                       {prompt}
                     </button>
@@ -795,69 +869,61 @@ export default function App() {
               messages.map((msg) => {
                 const msgTokens =
                   (msg.prompt_tokens || 0) + (msg.completion_tokens || 0)
+
+                if (msg.role === 'user') {
+                  return (
+                    <div key={msg.id} className="flex justify-end">
+                      <div className="max-w-[78%] rounded-3xl bg-[#2F2F2F] px-4.5 py-3 text-[15px] leading-[1.7] whitespace-pre-wrap break-words text-[#ECECEC]">
+                        {msg.content}
+                      </div>
+                    </div>
+                  )
+                }
+
                 return (
-                  <div
-                    key={msg.id}
-                    className={`flex ${
-                      msg.role === 'user' ? 'justify-end' : 'justify-start'
-                    }`}
-                  >
-                    <div className="max-w-[85%]">
-                      {msg.role === 'assistant' && msg.toolStatus && (
-                        <div className="mb-2 flex items-center gap-1.5 rounded-xl border border-[#E7E4DC] bg-[#FAF9F6] px-3 py-1.5 text-xs text-[#6B675E]">
-                          {msg.toolStatus.name === 'web_search' ||
-                          msg.toolStatus.name === 'fetch_webpage' ? (
-                            <Globe className="h-3.5 w-3.5 animate-pulse text-[#7A756B]" />
-                          ) : (
-                            <Search className="h-3.5 w-3.5 animate-pulse text-[#7A756B]" />
-                          )}
-                          <span className="truncate">
-                            {msg.toolStatus.name === 'list_documents'
-                              ? '正在查看知识库文档列表...'
-                              : msg.toolStatus.name === 'web_search'
-                                ? `正在联网搜索：${msg.toolStatus.detail || '最新资料'}...`
-                                : msg.toolStatus.name === 'fetch_webpage'
-                                  ? `正在读取网页正文：${msg.toolStatus.detail || ''}...`
-                                  : `正在混合检索知识库：${msg.toolStatus.detail || '相关资料'}...`}
-                          </span>
-                        </div>
-                      )}
-
-                      {msg.role === 'assistant' && (
-                        <SourcesCard sources={msg.sources} />
-                      )}
-
-                      <div
-                        className={`rounded-2xl px-4 py-3 text-sm leading-7 break-words ${
-                          msg.role === 'user'
-                            ? 'whitespace-pre-wrap bg-[#1C1B18] text-[#F8F7F4]'
-                            : msg.isError
-                              ? 'whitespace-pre-wrap border border-rose-200 bg-rose-50 text-rose-800'
-                              : 'border border-[#E7E4DC] bg-white text-[#1C1B18]'
-                        }`}
-                      >
-                        {msg.role === 'assistant' && !msg.isError ? (
-                          <>
-                            <MarkdownRenderer content={msg.content} />
-                            {msg.streaming && !msg.toolStatus && (
-                              <span className="typing-cursor" />
-                            )}
-                          </>
+                  <div key={msg.id} className="min-w-0">
+                    {msg.toolStatus && (
+                      <div className="mb-2.5 flex items-center gap-2 text-xs text-[#9B9B9B]">
+                        {msg.toolStatus.name === 'web_search' ||
+                        msg.toolStatus.name === 'fetch_webpage' ? (
+                          <Globe className="h-3.5 w-3.5" />
                         ) : (
-                          msg.content
+                          <Search className="h-3.5 w-3.5" />
+                        )}
+                        <span className="truncate">
+                          {msg.toolStatus.name === 'list_documents'
+                            ? '正在查看已上传的文档'
+                            : msg.toolStatus.name === 'web_search'
+                              ? `正在搜索网页：${msg.toolStatus.detail || '相关资料'}`
+                              : msg.toolStatus.name === 'fetch_webpage'
+                                ? `正在读取网页：${msg.toolStatus.detail || ''}`
+                                : `正在检索文档：${msg.toolStatus.detail || '相关内容'}`}
+                        </span>
+                      </div>
+                    )}
+
+                    <SourcesCard sources={msg.sources} />
+
+                    {msg.isError ? (
+                      <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
+                        {msg.content}
+                      </div>
+                    ) : (
+                      <div className="min-w-0">
+                        <MarkdownRenderer content={msg.content} />
+                        {msg.streaming && !msg.toolStatus && (
+                          <span className="typing-cursor" />
                         )}
                       </div>
+                    )}
 
-                      {msg.role === 'assistant' &&
-                        !msg.streaming &&
-                        msgTokens > 0 && (
-                          <div className="mt-1 pl-1 text-[11px] text-[#9B968C] tabular-nums">
-                            本轮消耗 {formatTokenCount(msgTokens)} tokens（输入{' '}
-                            {formatTokenCount(msg.prompt_tokens)} · 输出{' '}
-                            {formatTokenCount(msg.completion_tokens)}）
-                          </div>
-                        )}
-                    </div>
+                    {!msg.streaming && msgTokens > 0 && (
+                      <div className="mt-2 text-xs text-[#7A7A7A] tabular-nums">
+                        消耗 {formatTokenCount(msgTokens)} tokens（输入{' '}
+                        {formatTokenCount(msg.prompt_tokens)}，输出{' '}
+                        {formatTokenCount(msg.completion_tokens)}）
+                      </div>
+                    )}
                   </div>
                 )
               })
@@ -866,39 +932,39 @@ export default function App() {
           </div>
         </main>
 
-        <footer className="border-t border-[#E7E4DC] bg-[#F8F7F4] px-4 py-4">
+        {/* ChatGPT 风格底部悬浮圆角输入台（#2F2F2F） */}
+        <footer className="px-4 pt-2 pb-5">
           <div className="mx-auto max-w-3xl">
-            <div className="flex items-end gap-2 rounded-2xl border border-[#DCD8CE] bg-white p-2 shadow-xs focus-within:border-[#8C877D]">
+            <div className="flex items-end gap-2 rounded-3xl border border-[#3A3A3A] bg-[#2F2F2F] p-2.5 transition-colors focus-within:border-[#525252]">
               <textarea
                 rows={1}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={handleKeyDown}
-                placeholder="输入问题，按 Enter 发送，Shift + Enter 换行..."
-                className="max-h-36 flex-1 resize-none bg-transparent px-2.5 py-2 text-sm text-[#1C1B18] placeholder-[#9B968C] focus:outline-none"
+                placeholder="给知识助手发消息"
+                className="max-h-36 flex-1 resize-none bg-transparent px-3 py-1.5 text-sm text-[#ECECEC] placeholder-[#9B9B9B] focus:outline-none"
               />
               {isStreaming ? (
                 <button
+                  type="button"
                   onClick={handleStop}
-                  title="停止生成（已吐出的字会自动存入数据库）"
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-600 text-white transition hover:bg-rose-700"
+                  title="停止生成"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-[#171717] transition-colors hover:bg-[#D4D4D4]"
                 >
-                  <Square className="h-3.5 w-3.5 fill-current" />
+                  <Square className="h-3 w-3 fill-current" />
                 </button>
               ) : (
                 <button
+                  type="button"
                   onClick={() => handleSend()}
                   disabled={!input.trim()}
-                  title="发送消息"
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#1C1B18] text-white transition hover:bg-[#35332E] disabled:cursor-not-allowed disabled:bg-[#D5D1C8]"
+                  title="发送"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-[#171717] transition-colors hover:bg-[#D4D4D4] disabled:cursor-not-allowed disabled:bg-[#424242] disabled:text-[#212121]"
                 >
                   <ArrowUp className="h-4 w-4" />
                 </button>
               )}
             </div>
-            <p className="mt-2 text-center text-[11px] text-[#8C877D]">
-              知识库 {documents.length} 份资料 · 混合 RAG + 联网搜索 · Markdown 代码高亮
-            </p>
           </div>
         </footer>
       </div>

@@ -1,13 +1,26 @@
 @import "tailwindcss";
 
 @layer base {
+  html {
+    color-scheme: dark;
+    background-color: #212121;
+    color: #ECECEC;
+  }
+
   body {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
-      "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI",
+      "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    background-color: #212121;
+    color: #ECECEC;
+  }
+
+  code,
+  pre {
+    font-family: "JetBrains Mono", "Cascadia Code", ui-monospace, SFMono-Regular,
+      Menlo, Consolas, monospace;
   }
 }
 
-/* 轻微的输入光标闪烁动画，用于提示模型正在流式生成 */
 @keyframes blink {
   0%, 100% { opacity: 1; }
   50% { opacity: 0; }
@@ -19,11 +32,10 @@
   height: 1em;
   margin-left: 3px;
   vertical-align: -0.15em;
-  background-color: #1C1B18;
+  background-color: #ECECEC;
   animation: blink 0.9s infinite;
 }
 
-/* 避免 highlight.js 主题自带背景与自定义深色代码块外壳叠加 */
 .markdown-body pre code.hljs {
   background: transparent;
   padding: 0;

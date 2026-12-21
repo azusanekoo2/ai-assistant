@@ -114,8 +114,12 @@ export async function fetchCurrentUser() {
 
 // ==================== 会话管理 API ====================
 
-export async function fetchSessions() {
-  const res = await authFetch('/api/sessions')
+export async function fetchSessions(query = '') {
+  const cleaned = query.trim()
+  const path = cleaned
+    ? `/api/sessions?q=${encodeURIComponent(cleaned)}`
+    : '/api/sessions'
+  const res = await authFetch(path)
   if (!res.ok) {
     await handleErrorResponse(res, '获取会话列表失败')
   }

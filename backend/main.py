@@ -280,9 +280,15 @@ async def get_me(current_user: dict = Depends(auth.get_current_user)):
 # ==================== 会话管理接口（强制 user_id 隔离） ====================
 
 
-@app.get("/api/sessions", summary="获取当前用户的历史会话列表")
-async def list_sessions(current_user: dict = Depends(auth.get_current_user)):
-    """按最近活跃时间倒序返回当前用户的历史会话。"""
+@app.get("/api/sessions", summary="获取或搜索当前用户的历史会话列表")
+async def list_sessions(
+    q: str = "",
+    current_user: dict = Depends(auth.get_current_user),
+):
+    """按最近活跃时间倒序返回当前用户的历史会话；传入 q 时同时匹配标题与聊天正文。"""
+    keyword = q.strip()
+    if keyword:
+        return {"sessions": db.search_sessions(user_id=current_user["id"], keyword=keyword)}
     return {"sessions": db.list_sessions(user_id=current_user["id"])}
 
 

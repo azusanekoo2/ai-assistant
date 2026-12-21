@@ -19,7 +19,7 @@ function extractPlainText(node) {
   return ''
 }
 
-/** 带语言标签与一键复制按钮的深色代码块 */
+/** ChatGPT 暗色风格代码块（#0D0D0D 主体 + #2F2F2F 顶栏，与 #212121 画布无缝融合） */
 function CodeBlock({ children }) {
   const [copied, setCopied] = useState(false)
 
@@ -35,7 +35,6 @@ function CodeBlock({ children }) {
       setCopied(true)
       setTimeout(() => setCopied(false), 1800)
     } catch {
-      // 兜底兼容非 HTTPS 剪贴板环境
       const area = document.createElement('textarea')
       area.value = rawCode
       document.body.appendChild(area)
@@ -48,45 +47,44 @@ function CodeBlock({ children }) {
   }
 
   return (
-    <div className="my-3 overflow-hidden rounded-xl border border-[#2C2D33] bg-[#16181D] text-[#E6EAF2]">
-      <div className="flex items-center justify-between border-b border-[#262830] bg-[#1D2027] px-3 py-1.5 text-[11px] text-[#9AA2B1]">
+    <div className="my-3.5 overflow-hidden rounded-xl border border-[#303642] bg-[#1B1E26] text-[#E6EDF3]">
+      <div className="flex items-center justify-between border-b border-[#303642] bg-[#252A34] px-3.5 py-2 text-xs text-[#9CA7B8]">
         <span className="font-mono lowercase">{language}</span>
         <button
           type="button"
           onClick={handleCopy}
-          className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-[#CBD5E1] transition hover:bg-white/10 hover:text-white"
+          className="flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs text-[#C9D1D9] transition-colors hover:bg-white/10 hover:text-white"
         >
           {copied ? (
             <>
-              <Check className="h-3 w-3 text-emerald-400" />
+              <Check className="h-3.5 w-3.5 text-emerald-400" />
               <span className="text-emerald-400">已复制</span>
             </>
           ) : (
             <>
-              <Copy className="h-3 w-3" />
+              <Copy className="h-3.5 w-3.5" />
               <span>复制代码</span>
             </>
           )}
         </button>
       </div>
-      <pre className="overflow-x-auto p-3.5 text-[13px] leading-6">
-        {children}
-      </pre>
+      <pre className="overflow-x-auto p-4 text-sm leading-6">{children}</pre>
     </div>
   )
 }
 
-/** 阶段 5：面向 AI 助手回复的 Markdown 完整渲染器（支持 GFM 表格与语法高亮） */
+/** 暗色 ChatGPT 风格 Markdown 正文渲染器 */
 export default function MarkdownRenderer({ content }) {
   return (
-    <div className="markdown-body text-sm leading-7 text-[#1C1B18] break-words">
+    <div className="markdown-body text-[15px] leading-[1.75] text-[#ECECEC] break-words">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeHighlight]}
         components={{
           pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
           code: ({ className, children, ...props }) => {
-            const isBlock = Boolean(className && className.includes('hljs')) ||
+            const isBlock =
+              Boolean(className && className.includes('hljs')) ||
               Boolean(className && className.includes('language-'))
             if (isBlock) {
               return (
@@ -97,7 +95,7 @@ export default function MarkdownRenderer({ content }) {
             }
             return (
               <code
-                className="rounded-md border border-[#E7E4DC] bg-[#F5F3EE] px-1.5 py-0.5 font-mono text-[12.5px] text-[#2D2A24]"
+                className="rounded-md bg-[#2F2F2F] px-1.5 py-0.5 font-mono text-sm text-[#ECECEC]"
                 {...props}
               >
                 {children}
@@ -112,61 +110,63 @@ export default function MarkdownRenderer({ content }) {
                 href={safeHref}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="font-medium text-[#2563EB] underline decoration-[#2563EB]/40 underline-offset-2 transition hover:decoration-[#2563EB]"
+                className="font-medium text-[#7AB7FF] underline decoration-[#7AB7FF]/40 underline-offset-3 transition-colors hover:decoration-[#7AB7FF]"
               >
                 {children}
               </a>
             )
           },
           table: ({ children }) => (
-            <div className="my-3 overflow-x-auto rounded-lg border border-[#E7E4DC]">
-              <table className="w-full border-collapse text-left text-xs">
+            <div className="my-3.5 overflow-x-auto rounded-lg border border-[#343434]">
+              <table className="w-full border-collapse text-left text-sm">
                 {children}
               </table>
             </div>
           ),
           thead: ({ children }) => (
-            <thead className="bg-[#F5F3EE] text-[#44413A]">{children}</thead>
+            <thead className="bg-[#2A2A2A] text-[#ECECEC]">{children}</thead>
           ),
           th: ({ children }) => (
-            <th className="border-b border-[#E7E4DC] px-3 py-2 font-semibold">
+            <th className="border-b border-[#343434] px-3.5 py-2.5 text-xs font-semibold">
               {children}
             </th>
           ),
           td: ({ children }) => (
-            <td className="border-b border-[#EFECE4] px-3 py-2 align-top">
+            <td className="border-b border-[#2B2B2B] px-3.5 py-2.5 align-top text-sm text-[#DCDCDC]">
               {children}
             </td>
           ),
           blockquote: ({ children }) => (
-            <blockquote className="my-3 border-l-3 border-[#CFCAC0] bg-[#FAF9F6] py-1.5 pl-3.5 pr-2 text-[#57534A]">
+            <blockquote className="my-3.5 border-l-2 border-[#525252] pl-4 text-[#B4B4B4]">
               {children}
             </blockquote>
           ),
           h1: ({ children }) => (
-            <h1 className="mt-4 mb-2 text-lg font-semibold tracking-tight text-[#1C1B18]">
+            <h1 className="mt-5 mb-2.5 text-[22px] font-semibold tracking-tight text-white">
               {children}
             </h1>
           ),
           h2: ({ children }) => (
-            <h2 className="mt-4 mb-2 text-base font-semibold tracking-tight text-[#1C1B18]">
+            <h2 className="mt-4 mb-2 text-base font-semibold tracking-tight text-white">
               {children}
             </h2>
           ),
           h3: ({ children }) => (
-            <h3 className="mt-3 mb-1.5 text-sm font-semibold text-[#1C1B18]">
+            <h3 className="mt-3.5 mb-1.5 text-[15px] font-semibold text-white">
               {children}
             </h3>
           ),
-          p: ({ children }) => <p className="my-2 first:mt-0 last:mb-0">{children}</p>,
+          p: ({ children }) => (
+            <p className="my-2.5 first:mt-0 last:mb-0">{children}</p>
+          ),
           ul: ({ children }) => (
-            <ul className="my-2 list-disc space-y-1 pl-5">{children}</ul>
+            <ul className="my-2.5 list-disc space-y-1.5 pl-5">{children}</ul>
           ),
           ol: ({ children }) => (
-            <ol className="my-2 list-decimal space-y-1 pl-5">{children}</ol>
+            <ol className="my-2.5 list-decimal space-y-1.5 pl-5">{children}</ol>
           ),
-          li: ({ children }) => <li className="leading-7">{children}</li>,
-          hr: () => <hr className="my-4 border-[#E7E4DC]" />,
+          li: ({ children }) => <li className="leading-[1.75]">{children}</li>,
+          hr: () => <hr className="my-5 border-[#343434]" />,
         }}
       >
         {content}

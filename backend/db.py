@@ -284,6 +284,35 @@ def list_sessions(
     return [dict(row) for row in rows]
 
 
+def search_sessions(
+    user_id: str,
+    keyword: str,
+    db_path: Path | None = None,
+) -> list[dict]:
+    """按关键词搜索指定用户的历史会话（同时匹配会话标题与消息正文，严格隔离 user_id）。"""
+    cleaned = keyword.strip()
+    if not cleaned:
+        return list_sessions(user_id=user_id, db_path=db_path)
+
+    # 转义 LIKE 通配符，防止用户输入 % 或 _ 触发全表匹配
+    escaped = cleaned.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    pattern = f"%{escaped}%"
+
+    with get_conn(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT DISTINCT s.id, s.user_id, s.title, s.created_at, s.updated_at
+            FROM sessions AS s
+            LEFT JOIN messages AS m ON m.session_id = s.id
+            WHERE s.user_id = ?
+              AND (s.title LIKE ? ESCAPE '\\' OR m.content LIKE ? ESCAPE '\\')
+            ORDER BY s.updated_at DESC
+            """,
+            (user_id, pattern, pattern),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
 def get_session(
     session_id: str,
     user_id: str | None = None,

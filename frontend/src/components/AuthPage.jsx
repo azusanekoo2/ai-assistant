@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { Loader2, Lock, User } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import { loginUser, registerUser } from '../api/chat'
 
-/** 阶段 4 登录与注册页面：延续暖白极简风格，支持移动端自适应 */
+/** 暗色 ChatGPT 风格登录与注册页（不受浏览器明暗模式影响） */
 export default function AuthPage({ backendStatus, initialNotice, onAuthSuccess }) {
-  const [mode, setMode] = useState('login') // 'login' | 'register'
+  const [mode, setMode] = useState('login')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -45,31 +45,27 @@ export default function AuthPage({ backendStatus, initialNotice, onAuthSuccess }
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#F8F7F4] px-4 py-8 text-[#1C1B18]">
-      <div className="w-full max-w-sm rounded-2xl border border-[#E7E4DC] bg-white p-6 shadow-xs sm:p-7">
-        <div className="mb-6 text-center">
-          <span className="inline-block rounded-full border border-[#E2DFD7] bg-[#FAF9F6] px-2.5 py-0.5 text-[11px] text-[#6B675E]">
-            个人 AI 知识助手 · Multi-User RAG
-          </span>
-          <h1 className="mt-3 text-xl font-semibold tracking-tight text-[#1C1B18]">
-            {mode === 'login' ? '欢迎回来' : '创建你的专属空间'}
+    <div className="flex min-h-screen items-center justify-center bg-[#212121] px-4 py-10 text-[#ECECEC]">
+      <div className="w-full max-w-[380px] rounded-2xl border border-[#2F2F2F] bg-[#171717] p-6 sm:p-7">
+        <div className="mb-6">
+          <h1 className="text-[22px] font-semibold tracking-tight text-[#ECECEC]">
+            {mode === 'login' ? '登录知识助手' : '创建账号'}
           </h1>
-          <p className="mt-1 text-xs leading-relaxed text-[#7A756B]">
+          <p className="mt-1.5 text-xs leading-relaxed text-[#9B9B9B]">
             {mode === 'login'
-              ? '登录后继续你的历史对话与个人知识库'
-              : '每位用户的聊天记录与上传文档相互独立隔离'}
+              ? '继续查看你的对话记录与上传文档。'
+              : '每个账号的对话与文档资料相互独立。'}
           </p>
         </div>
 
-        {/* 登录 / 注册切换 */}
-        <div className="mb-5 grid grid-cols-2 rounded-xl bg-[#F2F0EA] p-1 text-xs font-medium">
+        <div className="mb-5 grid grid-cols-2 rounded-xl bg-[#212121] p-1 text-sm font-medium">
           <button
             type="button"
             onClick={() => switchMode('login')}
-            className={`rounded-lg py-1.5 transition ${
+            className={`rounded-lg py-1.5 transition-colors ${
               mode === 'login'
-                ? 'bg-white text-[#1C1B18] shadow-2xs'
-                : 'text-[#6B675E] hover:text-[#1C1B18]'
+                ? 'bg-[#2F2F2F] text-[#ECECEC]'
+                : 'text-[#9B9B9B] hover:text-[#ECECEC]'
             }`}
           >
             登录
@@ -77,91 +73,94 @@ export default function AuthPage({ backendStatus, initialNotice, onAuthSuccess }
           <button
             type="button"
             onClick={() => switchMode('register')}
-            className={`rounded-lg py-1.5 transition ${
+            className={`rounded-lg py-1.5 transition-colors ${
               mode === 'register'
-                ? 'bg-white text-[#1C1B18] shadow-2xs'
-                : 'text-[#6B675E] hover:text-[#1C1B18]'
+                ? 'bg-[#2F2F2F] text-[#ECECEC]'
+                : 'text-[#9B9B9B] hover:text-[#ECECEC]'
             }`}
           >
-            注册新账号
+            注册
           </button>
         </div>
 
         {backendStatus === 'offline' && (
-          <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800">
-            暂时无法连接后端服务，请确认后端已启动。
+          <div className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+            暂时无法连接服务，请确认后端已启动。
           </div>
         )}
 
         {error && (
-          <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs leading-relaxed text-rose-700">
+          <div className="mb-4 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
             {error}
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
+        <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-[#44413A]">
+            <label
+              htmlFor="auth-username"
+              className="mb-1.5 block text-xs font-medium text-[#B4B4B4]"
+            >
               用户名
             </label>
-            <div className="flex items-center gap-2 rounded-xl border border-[#DCD8CE] bg-[#FAF9F6] px-3 py-2 focus-within:border-[#8C877D] focus-within:bg-white">
-              <User className="h-4 w-4 shrink-0 text-[#8C877D]" />
-              <input
-                type="text"
-                autoComplete="username"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="3~24 位字母、数字、下划线或中文"
-                className="w-full bg-transparent text-sm text-[#1C1B18] placeholder-[#A49F95] focus:outline-none"
-              />
-            </div>
+            <input
+              id="auth-username"
+              type="text"
+              autoComplete="username"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="3 至 24 位字母、数字、下划线或中文"
+              className="w-full rounded-lg border border-[#383838] bg-[#212121] px-3 py-2 text-sm text-[#ECECEC] placeholder-[#7A7A7A] transition-colors focus:border-[#6B6B6B] focus:outline-none"
+            />
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-[#44413A]">
+            <label
+              htmlFor="auth-password"
+              className="mb-1.5 block text-xs font-medium text-[#B4B4B4]"
+            >
               密码
             </label>
-            <div className="flex items-center gap-2 rounded-xl border border-[#DCD8CE] bg-[#FAF9F6] px-3 py-2 focus-within:border-[#8C877D] focus-within:bg-white">
-              <Lock className="h-4 w-4 shrink-0 text-[#8C877D]" />
-              <input
-                type="password"
-                autoComplete={
-                  mode === 'register' ? 'new-password' : 'current-password'
-                }
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="至少 6 位字符"
-                className="w-full bg-transparent text-sm text-[#1C1B18] placeholder-[#A49F95] focus:outline-none"
-              />
-            </div>
+            <input
+              id="auth-password"
+              type="password"
+              autoComplete={
+                mode === 'register' ? 'new-password' : 'current-password'
+              }
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="至少 6 位"
+              className="w-full rounded-lg border border-[#383838] bg-[#212121] px-3 py-2 text-sm text-[#ECECEC] placeholder-[#7A7A7A] transition-colors focus:border-[#6B6B6B] focus:outline-none"
+            />
           </div>
 
           {mode === 'register' && (
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-[#44413A]">
+              <label
+                htmlFor="auth-confirm"
+                className="mb-1.5 block text-xs font-medium text-[#B4B4B4]"
+              >
                 确认密码
               </label>
-              <div className="flex items-center gap-2 rounded-xl border border-[#DCD8CE] bg-[#FAF9F6] px-3 py-2 focus-within:border-[#8C877D] focus-within:bg-white">
-                <Lock className="h-4 w-4 shrink-0 text-[#8C877D]" />
-                <input
-                  type="password"
-                  autoComplete="new-password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="再次输入密码"
-                  className="w-full bg-transparent text-sm text-[#1C1B18] placeholder-[#A49F95] focus:outline-none"
-                />
-              </div>
+              <input
+                id="auth-confirm"
+                type="password"
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="再次输入密码"
+                className="w-full rounded-lg border border-[#383838] bg-[#212121] px-3 py-2 text-sm text-[#ECECEC] placeholder-[#7A7A7A] transition-colors focus:border-[#6B6B6B] focus:outline-none"
+              />
             </div>
           )}
 
           <button
             type="submit"
             disabled={submitting}
-            className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-[#1C1B18] px-4 py-2.5 text-sm font-medium text-[#F8F7F4] transition hover:bg-[#35332E] disabled:cursor-not-allowed disabled:opacity-60"
+            className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg bg-white px-4 py-2.5 text-sm font-medium text-[#171717] transition-colors hover:bg-[#E2E2E2] disabled:cursor-not-allowed disabled:opacity-50"
           >
             {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-            <span>{mode === 'login' ? '登录进入' : '注册并进入'}</span>
+            <span>{mode === 'login' ? '登录' : '注册并进入'}</span>
           </button>
         </form>
       </div>
