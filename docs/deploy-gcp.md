@@ -105,9 +105,11 @@ docker compose -f deploy/docker-compose.prod.yml logs -f
   git pull
   SITE_ADDRESS=34.80.12.34.sslip.io docker compose -f deploy/docker-compose.prod.yml up -d --build
   ```
-- **手动备份数据库**：
+- **安全热备数据库（推荐 · 支持定时自动备份，保留最近 7 份）**：
   ```bash
-  cp ~/ai-assistant/data/chat.db ~/chat-backup-$(date +%F).db
+  bash ~/ai-assistant/deploy/backup_db.sh
+  # 加入每天凌晨 03:30 自动热备（WAL 模式安全备份，不锁库）：
+  (crontab -l 2>/dev/null; echo "30 3 * * * bash $HOME/ai-assistant/deploy/backup_db.sh") | crontab -
   ```
 - **停止服务**：
   ```bash

@@ -1,12 +1,4 @@
-"""SQLite 数据库封装层（阶段 4：多用户隔离 + 会话/消息 Token 统计 + 知识库文档与向量切片）。
-
-共 5 张核心表：
-- users：注册用户账号与 bcrypt 加盐密码哈希
-- sessions：历史会话目录（按 user_id 严格隔离）
-- messages：每条对话记录（含 RAG 引用来源 sources_json 与 prompt/completion Token 统计）
-- documents：用户上传的文档元信息（按 user_id 严格隔离）
-- doc_chunks：文档切块后的文本与 Embedding 二进制向量（外键级联删除）
-"""
+"""SQLite 数据库封装层（5 张表：users、sessions、messages、documents、doc_chunks）。"""
 
 from contextlib import contextmanager
 import json
@@ -34,21 +26,17 @@ def get_db_path(db_path: Path | None = None) -> Path:
 
 
 def _now_iso() -> str:
-    """返回当前 UTC 时间的 ISO 字符串（方便按字符串直接排序）。"""
     return datetime.now(timezone.utc).isoformat()
 
 
 @contextmanager
 def get_conn(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
-    """创建数据库连接上下文：自动建目录、提交/回滚事务，并在退出时关闭连接防止锁泄漏。"""
     target_path = get_db_path(db_path)
     target_path.parent.mkdir(parents=True, exist_ok=True)
 
     conn = sqlite3.connect(target_path, timeout=10.0)
     conn.row_factory = sqlite3.Row
-    # 必须显式开启外键检查，ON DELETE CASCADE 级联删除才会生效
     conn.execute("PRAGMA foreign_keys = ON")
-    # 多用户并发写入时最多等待 5 秒再报锁冲突
     conn.execute("PRAGMA busy_timeout = 5000")
     try:
         yield conn
