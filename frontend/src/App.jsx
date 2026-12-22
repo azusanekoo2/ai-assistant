@@ -19,6 +19,7 @@ import {
   setStoredToken,
   setUnauthorizedHandler,
   streamChat,
+  submitApprovalDecision,
   uploadDocument,
 } from './api/chat'
 import AuthPage from './components/AuthPage'
@@ -26,9 +27,9 @@ import MessageItem from './components/MessageItem'
 import Sidebar from './components/Sidebar'
 
 const SAMPLE_PROMPTS = [
+  '用 MCP 计算器算一下 (1280 * 0.85 + 39.9) / 3 保留两位小数',
   '联网搜索今天最新的 AI 科技动态，用表格整理 3 条要点',
   '看看我上传的文档里有哪些内容',
-  '用 Python 写一段极简快速排序并说明复杂度',
 ]
 
 const EMPTY_USAGE = {
@@ -56,6 +57,7 @@ export default function App() {
 
   const [messages, setMessages] = useState([])
   const [input, setInput] = useState('')
+  const [chatMode, setChatMode] = useState('fast')
   const [isStreaming, setIsStreaming] = useState(false)
   const [backendInfo, setBackendInfo] = useState({
     status: 'checking',
@@ -315,6 +317,28 @@ export default function App() {
     }
   }
 
+  const handleResolveApproval = async (approvalId, approved) => {
+    try {
+      await submitApprovalDecision(approvalId, approved)
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.pendingApproval?.approval_id === approvalId
+            ? {
+                ...m,
+                pendingApproval: {
+                  ...m.pendingApproval,
+                  status: 'resolved',
+                  approved,
+                },
+              }
+            : m,
+        ),
+      )
+    } catch {
+      // 忽略已超时或重复点击错误
+    }
+  }
+
   const handleSend = async (overrideText) => {
     const text = (overrideText ?? input).trim()
     if (!text || isStreaming) return
@@ -330,6 +354,8 @@ export default function App() {
         role: 'assistant',
         content: '',
         sources: [],
+        trace: null,
+        pendingApproval: null,
         toolStatus: null,
         prompt_tokens: 0,
         completion_tokens: 0,
@@ -346,6 +372,7 @@ export default function App() {
       await streamChat({
         sessionId: currentSessionId,
         message: text,
+        mode: chatMode,
         signal: controller.signal,
         onSession: (session) => {
           setCurrentSessionId(session.id)
@@ -358,6 +385,36 @@ export default function App() {
                 ? { ...msg, toolStatus: evt.status === 'calling' ? evt : null }
                 : msg,
             ),
+          )
+        },
+        onApprovalRequest: (req) => {
+          setMessages((prev) =>
+            prev.map((msg) =>
+              msg.id === assistantId
+                ? { ...msg, pendingApproval: { ...req, status: 'pending' } }
+                : msg,
+            ),
+          )
+        },
+        onApprovalResult: (res) => {
+          setMessages((prev) =>
+            prev.map((msg) =>
+              msg.id === assistantId && msg.pendingApproval?.approval_id === res.approval_id
+                ? {
+                    ...msg,
+                    pendingApproval: {
+                      ...msg.pendingApproval,
+                      status: 'resolved',
+                      approved: res.approved,
+                    },
+                  }
+                : msg,
+            ),
+          )
+        },
+        onTrace: (trace) => {
+          setMessages((prev) =>
+            prev.map((msg) => (msg.id === assistantId ? { ...msg, trace } : msg)),
           )
         },
         onSources: (sources) => {
@@ -553,7 +610,13 @@ export default function App() {
                 </div>
               </div>
             ) : (
-              messages.map((msg) => <MessageItem key={msg.id} msg={msg} />)
+              messages.map((msg) => (
+                <MessageItem
+                  key={msg.id}
+                  msg={msg}
+                  onResolveApproval={handleResolveApproval}
+                />
+              ))
             )}
             <div ref={bottomRef} />
           </div>
@@ -570,6 +633,19 @@ export default function App() {
                 placeholder="给知识助手发消息"
                 className="max-h-36 flex-1 resize-none bg-transparent px-3 py-1.5 text-sm text-[#ECECEC] placeholder-[#9B9B9B] focus:outline-none"
               />
+              <button
+                type="button"
+                disabled={isStreaming}
+                onClick={() => setChatMode((m) => (m === 'fast' ? 'deep' : 'fast'))}
+                title="切换快速（deepseek-flash）或深度思考（deepseek-v4-pro）模式"
+                className={`h-8 shrink-0 rounded-full border px-2.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+                  chatMode === 'deep'
+                    ? 'border-[#5A5A5A] bg-[#3A3A3A] text-white'
+                    : 'border-[#3A3A3A] bg-transparent text-[#9B9B9B] hover:bg-[#383838] hover:text-[#ECECEC]'
+                }`}
+              >
+                {chatMode === 'deep' ? '深度 Pro' : '快速 Flash'}
+              </button>
               {isStreaming ? (
                 <button
                   type="button"

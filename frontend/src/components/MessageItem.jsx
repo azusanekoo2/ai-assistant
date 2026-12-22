@@ -1,13 +1,15 @@
-import { Globe, Search } from 'lucide-react'
+import { Globe, Search, Wrench } from 'lucide-react'
+import ApprovalCard from './ApprovalCard'
 import MarkdownRenderer from './MarkdownRenderer'
 import SourcesCard from './SourcesCard'
+import TracePanel from './TracePanel'
 
 function formatTokenCount(num) {
   return Number(num || 0).toLocaleString('zh-CN')
 }
 
-/** 单条对话消息渲染（用户右对齐胶囊 / 助手 Markdown + 工具提示 + 引用卡片 + Token 脚标） */
-export default function MessageItem({ msg }) {
+/** 单条对话消息渲染（用户右对齐胶囊 / 助手 Trace + 审批卡片 + Markdown + 引用卡片 + Token 脚标） */
+export default function MessageItem({ msg, onResolveApproval }) {
   const msgTokens = (msg.prompt_tokens || 0) + (msg.completion_tokens || 0)
 
   if (msg.role === 'user') {
@@ -22,11 +24,17 @@ export default function MessageItem({ msg }) {
 
   return (
     <div className="min-w-0">
+      <TracePanel trace={msg.trace} streaming={msg.streaming} />
+
+      <ApprovalCard approval={msg.pendingApproval} onResolve={onResolveApproval} />
+
       {msg.toolStatus && (
         <div className="mb-2.5 flex items-center gap-2 text-xs text-[#9B9B9B]">
           {msg.toolStatus.name === 'web_search' ||
           msg.toolStatus.name === 'fetch_webpage' ? (
             <Globe className="h-3.5 w-3.5" />
+          ) : msg.toolStatus.name?.startsWith('mcp_') ? (
+            <Wrench className="h-3.5 w-3.5" />
           ) : (
             <Search className="h-3.5 w-3.5" />
           )}
@@ -37,7 +45,9 @@ export default function MessageItem({ msg }) {
                 ? `正在搜索网页：${msg.toolStatus.detail || '相关资料'}`
                 : msg.toolStatus.name === 'fetch_webpage'
                   ? `正在读取网页：${msg.toolStatus.detail || ''}`
-                  : `正在检索文档：${msg.toolStatus.detail || '相关内容'}`}
+                  : msg.toolStatus.name?.startsWith('mcp_')
+                    ? `正在执行 MCP 工具：${msg.toolStatus.name.replace(/^mcp_/, '').replace('__', ' / ')}`
+                    : `正在检索文档：${msg.toolStatus.detail || '相关内容'}`}
           </span>
         </div>
       )}

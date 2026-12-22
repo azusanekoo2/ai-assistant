@@ -86,6 +86,7 @@ def init_db(db_path: Path | None = None) -> None:
                 role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
                 content TEXT NOT NULL,
                 sources_json TEXT,
+                trace_json TEXT,
                 prompt_tokens INTEGER NOT NULL DEFAULT 0,
                 completion_tokens INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
@@ -132,6 +133,8 @@ def init_db(db_path: Path | None = None) -> None:
         msg_cols = _table_columns(conn, "messages")
         if "sources_json" not in msg_cols:
             conn.execute("ALTER TABLE messages ADD COLUMN sources_json TEXT")
+        if "trace_json" not in msg_cols:
+            conn.execute("ALTER TABLE messages ADD COLUMN trace_json TEXT")
         if "prompt_tokens" not in msg_cols:
             conn.execute(
                 "ALTER TABLE messages ADD COLUMN prompt_tokens INTEGER NOT NULL DEFAULT 0"
@@ -350,11 +353,13 @@ def add_message(
     sources: list[dict] | None = None,
     prompt_tokens: int = 0,
     completion_tokens: int = 0,
+    trace: dict | None = None,
     db_path: Path | None = None,
 ) -> dict:
     """写入一条消息并更新会话活跃时间（首条用户消息自动生成会话标题）。"""
     now = _now_iso()
     sources_json = json.dumps(sources, ensure_ascii=False) if sources else None
+    trace_json = json.dumps(trace, ensure_ascii=False) if trace else None
     safe_prompt = max(0, int(prompt_tokens or 0))
     safe_completion = max(0, int(completion_tokens or 0))
 
@@ -362,16 +367,17 @@ def add_message(
         cursor = conn.execute(
             """
             INSERT INTO messages (
-                session_id, role, content, sources_json,
+                session_id, role, content, sources_json, trace_json,
                 prompt_tokens, completion_tokens, created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 session_id,
                 role,
                 content,
                 sources_json,
+                trace_json,
                 safe_prompt,
                 safe_completion,
                 now,
@@ -392,15 +398,9 @@ def add_message(
                     (new_title or "新对话", now, session_id),
                 )
             else:
-                conn.execute(
-                    "UPDATE sessions SET updated_at = ? WHERE id = ?",
-                    (now, session_id),
-                )
+                conn.execute("UPDATE sessions SET updated_at = ? WHERE id = ?", (now, session_id))
         else:
-            conn.execute(
-                "UPDATE sessions SET updated_at = ? WHERE id = ?",
-                (now, session_id),
-            )
+            conn.execute("UPDATE sessions SET updated_at = ? WHERE id = ?", (now, session_id))
 
     return {
         "id": message_id,
@@ -408,6 +408,7 @@ def add_message(
         "role": role,
         "content": content,
         "sources": sources or [],
+        "trace": trace,
         "prompt_tokens": safe_prompt,
         "completion_tokens": safe_completion,
         "created_at": now,
@@ -415,19 +416,26 @@ def add_message(
 
 
 def _row_to_message(row: sqlite3.Row) -> dict:
-    """将数据库消息行格式化为前端友好的字典（解析 sources_json 与 Token 统计）。"""
+    """将数据库消息行格式化为前端友好的字典（解析 sources_json、trace_json 与 Token 统计）。"""
     sources = []
     if row["sources_json"]:
         try:
             sources = json.loads(row["sources_json"])
         except json.JSONDecodeError:
             sources = []
+    trace = None
+    if "trace_json" in row.keys() and row["trace_json"]:
+        try:
+            trace = json.loads(row["trace_json"])
+        except json.JSONDecodeError:
+            trace = None
     return {
         "id": row["id"],
         "session_id": row["session_id"],
         "role": row["role"],
         "content": row["content"],
         "sources": sources,
+        "trace": trace,
         "prompt_tokens": int(row["prompt_tokens"] or 0),
         "completion_tokens": int(row["completion_tokens"] or 0),
         "created_at": row["created_at"],
@@ -440,29 +448,17 @@ def get_messages(
     db_path: Path | None = None,
 ) -> list[dict]:
     """查询指定会话的历史消息（按时间正序）。"""
+    cols = "id, session_id, role, content, sources_json, trace_json, prompt_tokens, completion_tokens, created_at"
     with get_conn(db_path) as conn:
         if limit is None:
             rows = conn.execute(
-                """
-                SELECT id, session_id, role, content, sources_json,
-                       prompt_tokens, completion_tokens, created_at
-                FROM messages
-                WHERE session_id = ?
-                ORDER BY id ASC
-                """,
+                f"SELECT {cols} FROM messages WHERE session_id = ? ORDER BY id ASC",
                 (session_id,),
             ).fetchall()
             return [_row_to_message(row) for row in rows]
 
         rows = conn.execute(
-            """
-            SELECT id, session_id, role, content, sources_json,
-                   prompt_tokens, completion_tokens, created_at
-            FROM messages
-            WHERE session_id = ?
-            ORDER BY id DESC
-            LIMIT ?
-            """,
+            f"SELECT {cols} FROM messages WHERE session_id = ? ORDER BY id DESC LIMIT ?",
             (session_id, limit),
         ).fetchall()
         return [_row_to_message(row) for row in reversed(rows)]

@@ -182,13 +182,29 @@ export async function deleteDocument(docId) {
   return await res.json()
 }
 
-// ==================== 流式多轮对话 + Agentic RAG + Token 统计 ====================
+export async function submitApprovalDecision(approvalId, approved, reason = '') {
+  const res = await authFetch(`/api/approvals/${approvalId}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ approved: Boolean(approved), reason }),
+  })
+  if (!res.ok) {
+    await handleErrorResponse(res, '提交审批决定失败')
+  }
+  return await res.json()
+}
+
+// ==================== 流式多轮对话 + Agentic RAG + Trace + 审批 ====================
 
 export async function streamChat({
   sessionId,
   message,
+  mode = 'fast',
   onSession,
   onToolEvent,
+  onApprovalRequest,
+  onApprovalResult,
+  onTrace,
   onSources,
   onUsage,
   onChunk,
@@ -200,6 +216,7 @@ export async function streamChat({
     body: JSON.stringify({
       session_id: sessionId || null,
       message,
+      mode,
     }),
     signal,
   })
@@ -238,6 +255,15 @@ export async function streamChat({
       }
       if (parsed.tool_event) {
         onToolEvent?.(parsed.tool_event)
+      }
+      if (parsed.approval_request) {
+        onApprovalRequest?.(parsed.approval_request)
+      }
+      if (parsed.approval_result) {
+        onApprovalResult?.(parsed.approval_result)
+      }
+      if (parsed.trace) {
+        onTrace?.(parsed.trace)
       }
       if (parsed.sources) {
         onSources?.(parsed.sources)

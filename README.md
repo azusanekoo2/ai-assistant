@@ -8,6 +8,7 @@
 - **Agentic Hybrid RAG（私有知识库）**：支持上传 `.md` / `.txt` / `.pdf`，纯 Python + NumPy 实现段落优先滑动窗口切块、Gemini 向量余弦相似度 + 中文 2-gram 关键词 + RRF 融合排序，附可展开核对的原文引用卡片。
 - **自主联网与网页精读**：内置免费免 Key 的 `web_search`（DuckDuckGo）与 `fetch_webpage` 工具，带 **SSRF 公网 IP 校验与重定向逐跳防绕过**，支持可点击外链引用卡片。
 - **多用户鉴权与 Token 记账**：`bcrypt` 加盐密码存储 + `PyJWT` 7 天通行证，全链路 `user_id` 数据隔离，实时累加多轮工具调用的真实 Token 消耗。
+- **MCP 扩展 + 网页人工审批流 + 实时 Trace UI**：内置纯标准库异步 stdio MCP 桥接与零依赖演示工具（高精度计算 / 字数统计 / 时区换算），支持 `mcp_servers.json` 热扩展；外部 MCP 工具强制走网页端 Human-in-the-Loop 审批卡片（强校验 `user_id` 防越权 + 60s 超时自动拒绝），并在每条回复顶部提供可折叠的 Agent 执行轨迹时间轴、DeepSeek V4 峰谷费用与快速/深度模式切换。
 - **轻量生产级部署**：SQLite `WAL` 并发模式 + 多阶段 `Dockerfile` 单容器托管前后端 + Caddy 自动申请/续期 Let's Encrypt HTTPS 证书。
 
 ## 系统架构
@@ -38,6 +39,7 @@ flowchart LR
 - [x] **阶段 4**：多用户 JWT 鉴权、Token 用量统计、Docker 单容器打包与 GCP 公网 HTTPS 上线
 - [x] **阶段 5**：Markdown 代码高亮一键复制、联网搜索与网页精读（防 SSRF）、暗色 UI 重设计、会话搜索与 GitHub Actions 自动构建
 - [x] **阶段 6**：AI Evals 自动化评测体系（30 题黄金考卷、3 策略检索消融实验与 LLM-as-a-Judge 忠实度裁判）
+- [x] **阶段 7**：异步 stdio MCP 工具接入、网页端 Human-in-the-Loop 审批流、实时折叠 Agent Trace 面板与 DeepSeek V4 快速/深度双模切换
 
 ## AI Evals 实测指标
 

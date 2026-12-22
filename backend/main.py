@@ -1,10 +1,9 @@
 """个人 AI 知识助手 FastAPI 入口：认证、会话、知识库、流式多工具对话与静态前端托管。"""
 
-import json
+from contextlib import asynccontextmanager
 import os
 import sqlite3
 from pathlib import Path
-from typing import AsyncGenerator
 
 import uvicorn
 from dotenv import load_dotenv
@@ -16,8 +15,11 @@ from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
 
 import agent
+from approval import approval_manager
 import auth
+import chat_stream
 import db
+from mcp_bridge import mcp_manager
 import rag
 
 # 重新导出供 evals / tests 兼容引用
@@ -34,10 +36,21 @@ db.init_db()
 MAX_HISTORY_MESSAGES = 20
 MAX_DISPLAY_SOURCES = 6
 
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """应用启动时初始化内置与外部 MCP 服务，关闭时优雅回收子进程。"""
+    mcp_manager.startup()
+    try:
+        yield
+    finally:
+        mcp_manager.shutdown()
+
+
 app = FastAPI(
     title="个人 AI 知识助手 API",
-    description="多用户 JWT 鉴权 + Agentic Hybrid RAG + 联网搜索与网页读取",
-    version="0.5.0",
+    description="多用户 JWT 鉴权 + Agentic Hybrid RAG + 联网 + MCP 审批流 + Trace 可观测",
+    version="0.6.0",
+    lifespan=lifespan,
 )
 
 _default_origins = ["http://localhost:5173", "http://127.0.0.1:5173"]
@@ -64,13 +77,19 @@ class AuthRequest(BaseModel):
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1)
     session_id: str | None = Field(default=None)
+    mode: str = Field(default="fast")
+
+
+class ApprovalDecisionRequest(BaseModel):
+    approved: bool
+    reason: str = Field(default="", max_length=200)
 
 
 def get_deepseek_client() -> tuple[AsyncOpenAI, str]:
     """读取环境变量并创建异步 DeepSeek 客户端。"""
     api_key = os.getenv("DEEPSEEK_API_KEY", "").strip()
     base_url = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com").strip()
-    model = os.getenv("DEEPSEEK_MODEL", "deepseek-chat").strip()
+    model = os.getenv("DEEPSEEK_MODEL", "deepseek-flash").strip()
 
     if not api_key or "请替换" in api_key:
         raise HTTPException(
@@ -87,12 +106,18 @@ async def health_check():
     api_key = os.getenv("DEEPSEEK_API_KEY", "").strip()
     key_ready = bool(api_key) and ("请替换" not in api_key)
     _, _, embedding_model = rag.get_embedding_config()
+    default_model = os.getenv("DEEPSEEK_MODEL", "deepseek-flash").strip() or "deepseek-flash"
+    fast_model, _ = chat_stream.resolve_chat_model("fast", default_model)
+    deep_model, _ = chat_stream.resolve_chat_model("deep", default_model)
     return {
         "status": "ok",
         "key_configured": key_ready,
-        "model": os.getenv("DEEPSEEK_MODEL", "deepseek-chat"),
+        "model": fast_model,
+        "fast_model": fast_model,
+        "deep_model": deep_model,
         "embedding_configured": rag.is_embedding_configured(),
         "embedding_model": embedding_model,
+        "mcp_tools_count": len(mcp_manager.list_tools_info()),
     }
 
 
@@ -228,11 +253,38 @@ async def delete_document(
     return {"deleted": True, "id": doc_id}
 
 
-# ==================== 流式多轮对话 + 多工具 Agent + Token 统计 ====================
+# ==================== MCP 目录与网页审批接口 ====================
+
+
+@app.get("/api/mcp/tools", summary="列出已挂载的扩展 MCP 工具")
+async def list_mcp_tools(_current_user: dict = Depends(auth.get_current_user)):
+    return {"tools": mcp_manager.list_tools_info()}
+
+
+@app.post("/api/approvals/{approval_id}", summary="提交网页端工具审批决定（强校验 user_id 防越权）")
+async def resolve_approval(
+    approval_id: str,
+    req: ApprovalDecisionRequest,
+    current_user: dict = Depends(auth.get_current_user),
+):
+    try:
+        return approval_manager.resolve(
+            approval_id=approval_id,
+            user_id=current_user["id"],
+            approved=req.approved,
+            reason=req.reason,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+    except KeyError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+
+
+# ==================== 流式多轮对话 + 多工具 Agent + Trace + 审批 ====================
 
 
 @app.post("/api/chat", summary="流式多轮对话与 Agentic RAG 接口（SSE）")
-async def chat_stream(
+async def chat_stream_endpoint(
     req: ChatRequest,
     current_user: dict = Depends(auth.get_current_user),
 ):
@@ -241,7 +293,8 @@ async def chat_stream(
     if not user_message:
         raise HTTPException(status_code=400, detail="消息内容不能为空白字符")
 
-    client, model = get_deepseek_client()
+    client, default_model = get_deepseek_client()
+    model, mode = chat_stream.resolve_chat_model(req.mode, default_model)
 
     if req.session_id:
         session = db.get_session(session_id=req.session_id, user_id=user_id)
@@ -263,163 +316,17 @@ async def chat_stream(
         {"role": msg["role"], "content": msg["content"]} for msg in history
     ]
 
-    async def event_generator() -> AsyncGenerator[str, None]:
-        active_stream = None
-        chunks: list[str] = []
-        sources_map: dict[tuple, dict] = {}
-        turn_prompt_tokens = 0
-        turn_completion_tokens = 0
-        saved_assistant = False
-
-        def get_top_sources() -> list[dict]:
-            doc_sources = sorted(
-                (item for item in sources_map.values() if item.get("type") != "web"),
-                key=lambda item: item.get("score", 0.0),
-                reverse=True,
-            )
-            web_sources = [
-                item for item in sources_map.values() if item.get("type") == "web"
-            ]
-            return (doc_sources + web_sources)[:MAX_DISPLAY_SOURCES]
-
-        def persist_assistant_reply() -> None:
-            nonlocal saved_assistant
-            if saved_assistant:
-                return
-            full_reply = "".join(chunks)
-            if full_reply or turn_prompt_tokens or turn_completion_tokens:
-                db.add_message(
-                    session_id,
-                    "assistant",
-                    full_reply or "（已停止生成）",
-                    sources=get_top_sources() if sources_map else None,
-                    prompt_tokens=turn_prompt_tokens,
-                    completion_tokens=turn_completion_tokens,
-                )
-                saved_assistant = True
-
-        try:
-            yield f"data: {json.dumps({'session': updated_session}, ensure_ascii=False)}\n\n"
-
-            for round_idx in range(MAX_TOOL_ROUNDS):
-                use_tools = round_idx < MAX_TOOL_ROUNDS - 1
-                create_kwargs: dict = {
-                    "model": model,
-                    "messages": llm_messages,
-                    "stream": True,
-                    "stream_options": {"include_usage": True},
-                }
-                if use_tools:
-                    create_kwargs["tools"] = active_tools
-                    create_kwargs["tool_choice"] = "auto"
-
-                active_stream = await client.chat.completions.create(**create_kwargs)
-                round_text_parts: list[str] = []
-                tool_calls_acc: dict[int, dict] = {}
-
-                async for chunk in active_stream:
-                    # 开启 include_usage 后，尾帧携带 usage 且 choices 可能为空列表
-                    if getattr(chunk, "usage", None) is not None:
-                        turn_prompt_tokens += int(getattr(chunk.usage, "prompt_tokens", 0) or 0)
-                        turn_completion_tokens += int(getattr(chunk.usage, "completion_tokens", 0) or 0)
-                    if not chunk.choices:
-                        continue
-
-                    delta = chunk.choices[0].delta
-                    if delta.content:
-                        round_text_parts.append(delta.content)
-                        chunks.append(delta.content)
-                        yield f"data: {json.dumps({'content': delta.content}, ensure_ascii=False)}\n\n"
-
-                    if delta.tool_calls:
-                        for tc in delta.tool_calls:
-                            entry = tool_calls_acc.setdefault(
-                                tc.index,
-                                {"id": "", "type": "function", "function": {"name": "", "arguments": ""}},
-                            )
-                            if tc.id:
-                                entry["id"] = tc.id
-                            if tc.function and tc.function.name:
-                                entry["function"]["name"] += tc.function.name
-                            if tc.function and tc.function.arguments:
-                                entry["function"]["arguments"] += tc.function.arguments
-
-                await active_stream.close()
-                active_stream = None
-
-                if not tool_calls_acc:
-                    break
-
-                ordered_calls = [tool_calls_acc[i] for i in sorted(tool_calls_acc)]
-                llm_messages.append(
-                    {
-                        "role": "assistant",
-                        "content": "".join(round_text_parts) or None,
-                        "tool_calls": ordered_calls,
-                    }
-                )
-
-                for tc in ordered_calls:
-                    fn_name = tc["function"]["name"]
-                    raw_args = tc["function"]["arguments"]
-                    detail = ""
-                    try:
-                        parsed_args = json.loads(raw_args) if raw_args.strip() else {}
-                        detail = str(parsed_args.get("query") or parsed_args.get("url") or "").strip()
-                    except json.JSONDecodeError:
-                        pass
-
-                    yield f"data: {json.dumps({'tool_event': {'status': 'calling', 'name': fn_name, 'detail': detail}}, ensure_ascii=False)}\n\n"
-
-                    try:
-                        tool_result, hits = await agent.execute_agent_tool(
-                            user_id=user_id,
-                            fn_name=fn_name,
-                            raw_args=raw_args,
-                        )
-                    except Exception as tool_exc:
-                        tool_result, hits = f"工具执行失败：{tool_exc}", []
-
-                    for hit in hits:
-                        if hit.get("type") == "web":
-                            key = ("web", hit.get("url", ""))
-                            sources_map.setdefault(key, hit)
-                        else:
-                            key = ("doc", hit["doc_id"], hit["chunk_index"])
-                            if key not in sources_map or hit.get("score", 0.0) > sources_map[key].get("score", 0.0):
-                                sources_map[key] = hit
-
-                    yield f"data: {json.dumps({'tool_event': {'status': 'done', 'name': fn_name, 'detail': detail, 'hits': len(hits)}}, ensure_ascii=False)}\n\n"
-                    if sources_map:
-                        yield f"data: {json.dumps({'sources': get_top_sources()}, ensure_ascii=False)}\n\n"
-
-                    llm_messages.append({"role": "tool", "tool_call_id": tc["id"], "content": tool_result})
-
-            persist_assistant_reply()
-            usage_payload = {
-                "usage": db.get_user_usage(user_id),
-                "turn_usage": {
-                    "prompt_tokens": turn_prompt_tokens,
-                    "completion_tokens": turn_completion_tokens,
-                    "total_tokens": turn_prompt_tokens + turn_completion_tokens,
-                },
-            }
-            yield f"data: {json.dumps(usage_payload, ensure_ascii=False)}\n\n"
-            yield "data: [DONE]\n\n"
-
-        except Exception as exc:
-            yield f"data: {json.dumps({'error': f'调用大模型失败: {exc}'}, ensure_ascii=False)}\n\n"
-            yield "data: [DONE]\n\n"
-        finally:
-            if active_stream is not None:
-                try:
-                    await active_stream.close()
-                except Exception:
-                    pass
-            persist_assistant_reply()
-
     return StreamingResponse(
-        event_generator(),
+        chat_stream.generate_chat_sse(
+            client=client,
+            model=model,
+            mode=mode,
+            user_id=user_id,
+            session_id=session_id,
+            updated_session=updated_session,
+            llm_messages=llm_messages,
+            active_tools=active_tools,
+        ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
     )
