@@ -96,22 +96,23 @@ export default function Sidebar({
               return (
                 <div
                   key={session.id}
-                  onClick={() => onSelectSession(session.id)}
                   className={`group flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-sm transition-colors ${
                     active
                       ? 'bg-[#2F2F2F] text-white'
                       : 'text-[#DCDCDC] hover:bg-[#242424]'
                   }`}
                 >
-                  <div className="flex min-w-0 items-center gap-2">
+                  <button type="button" onClick={() => onSelectSession(session)}
+                    aria-current={active ? 'true' : undefined}
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left">
                     <MessageSquare className="h-3.5 w-3.5 shrink-0 text-[#8E8E8E]" />
                     <span className="truncate">{session.title}</span>
-                  </div>
+                  </button>
                   <button
                     type="button"
                     onClick={(e) => onDeleteSession(e, session.id)}
                     title="删除对话"
-                    className="ml-1 shrink-0 rounded-md p-1 text-[#8E8E8E] opacity-0 transition-opacity hover:text-rose-400 group-hover:opacity-100"
+                    className="ml-1 shrink-0 rounded-md p-1 text-[#8E8E8E] transition-opacity hover:text-rose-400 group-hover:opacity-100 focus-visible:opacity-100 md:opacity-0"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>

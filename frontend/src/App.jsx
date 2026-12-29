@@ -59,16 +59,22 @@ export default function App() {
         loginData || fetchCurrentUser(), fetchSessions(), fetchLibrary(),
       ])
       identity.throwIfAborted()
-      const first = sessions[0]
-      const history = first ? await fetchSessionMessages(first.id).catch((err) => {
-        if (err.status !== 404) throw err
-        return null
-      }) : null
+      let history
+      let available = sessions
+      while (available.length) {
+        try {
+          history = await fetchSessionMessages(available[0].id, identity)
+          break
+        } catch (err) {
+          if (err.status !== 404) throw err
+          available = available.slice(1)
+        }
+      }
       identity.throwIfAborted()
       if (key === version.current) {
         setAccount({
           key, identity, user: me.user, usage: me.usage, ...library,
-          sessions: history ? sessions : sessions.slice(1),
+          sessions: available, beforeId: history?.before_id,
           messages: history?.messages || [],
         })
       }

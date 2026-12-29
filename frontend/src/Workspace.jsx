@@ -1,13 +1,13 @@
 import useDocuments from './useDocuments'
+import useConversationHistory from './useConversationHistory'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import {
-  PanelLeft,
+  ArrowDown, Loader2, PanelLeft,
   SquarePen,
 } from 'lucide-react'
 import {
   deleteSession,
   fetchCurrentUser,
-  fetchSessionMessages,
   fetchSessions,
   streamChat,
   submitApprovalDecision,
@@ -37,25 +37,21 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
   const [sessions, setSessions] = useState(initial.sessions)
   const [sessionQuery, setSessionQuery] = useState('')
   const [isSearchingSessions, setIsSearchingSessions] = useState(false)
-  const [currentSessionId, setCurrentSessionId] = useState(initial.sessions[0]?.id ?? null)
   const library = useDocuments(initial, backendInfo)
   const editor = useRef(null)
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
   )
 
-  const [messages, setMessages] = useState(initial.messages)
-  const [input, setInput] = useState('')
   const [chatMode, setChatMode] = useState('fast')
   const [isStreaming, setIsStreaming] = useState(false)
-  const bottomRef = useRef(null)
   const abortControllerRef = useRef(null)
-  const historyRef = useRef(null)
-
-  useEffect(() => () => {
-    abortControllerRef.current?.abort()
-    historyRef.current?.abort()
-  }, [])
+  const history = useConversationHistory(initial, library, abortControllerRef, setSidebarOpen)
+  const { currentSession, input, setInput, messages, setMessages, selectSession, older } = history
+  const currentSessionId = currentSession?.id ?? null
+  const locked = history.state !== 'ready'
+  const handleNewChat = () => history.newChat()
+  const [sessionRevision, setSessionRevision] = useState(0)
 
   useEffect(() => {
     const handleResize = () => {
@@ -73,38 +69,6 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
       ...prev.filter((item) => item.id !== session.id),
     ])
   }
-
-  const selectSession = async (sessionId) => {
-    abortControllerRef.current?.abort()
-    historyRef.current?.abort()
-    const controller = new AbortController()
-    historyRef.current = controller
-    setCurrentSessionId(sessionId)
-    setMessages([])
-    try {
-      const data = await fetchSessionMessages(sessionId, controller.signal)
-      if (controller.signal.aborted) return
-      setMessages(data.messages || [])
-      library.restoreScope(data.messages || [])
-      if (typeof window !== 'undefined' && window.innerWidth < 768) {
-        setSidebarOpen(false)
-      }
-    } catch (err) {
-      if (controller.signal.aborted) return
-      setMessages([
-        {
-          id: `err-${Date.now()}`,
-          role: 'assistant',
-          content: `加载历史记录失败：${err.message}`,
-          isError: true,
-        },
-      ])
-    }
-  }
-
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages])
 
   // 会话搜索防抖：同时匹配标题与历史消息正文
   useEffect(() => {
@@ -126,19 +90,7 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
       controller.abort()
       clearTimeout(timer)
     }
-  }, [sessionQuery, user])
-
-  const handleNewChat = () => {
-    library.setScope([])
-    historyRef.current?.abort()
-    if (isStreaming) abortControllerRef.current?.abort()
-    setCurrentSessionId(null)
-    setMessages([])
-    setInput('')
-    if (typeof window !== 'undefined' && window.innerWidth < 768) {
-      setSidebarOpen(false)
-    }
-  }
+  }, [sessionQuery, user, sessionRevision])
 
   const handleDeleteSession = async (e, sessionId) => {
     e.stopPropagation()
@@ -146,17 +98,19 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
       await deleteSession(sessionId)
       initial.identity.throwIfAborted()
       const remaining = sessions.filter((item) => item.id !== sessionId)
-      setSessions(remaining)
+      history.forgetDraft(sessionId)
+      setSessions((prev) => prev.filter((item) => item.id !== sessionId))
+      setSessionRevision((n) => n + 1)
 
       fetchCurrentUser()
         .then((me) => setUsage(me.usage || EMPTY_USAGE))
         .catch(() => {})
 
-      if (currentSessionId === sessionId) {
+      if (history.isActive(sessionId)) {
         if (remaining.length > 0) {
-          await selectSession(remaining[0].id)
+          await selectSession(remaining[0], { discard: true })
         } else {
-          handleNewChat()
+          history.newChat({ discard: true })
         }
       }
     } catch (err) {
@@ -188,9 +142,9 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
 
   const handleSend = async (overrideText) => {
     const text = (overrideText ?? input).trim()
-    if (!text || isStreaming || library.missing) return
+    if (!text || isStreaming || locked || library.missing) return
 
-    historyRef.current?.abort()
+    history.toBottom()
     const userId = `u-${Date.now()}`
     const assistantId = `a-${Date.now() + 1}`
 
@@ -224,7 +178,8 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
         documentIds: library.scope.length ? library.scope.map((d) => d.id) : undefined,
         signal: controller.signal,
         onSession: (session) => {
-          setCurrentSessionId(session.id)
+          history.acceptSession(session)
+          setSessionRevision((n) => n + 1)
           upsertSessionToTop(session)
         },
         onToolEvent: (evt) => {
@@ -344,13 +299,12 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
   const prompts = library.scope.length
     ? ['概括所选资料的要点，注明出处', '整理资料中的数字、日期和对应要求', '列出这几份资料涵盖的主题']
     : SAMPLE_PROMPTS
-  const currentSession = sessions.find((s) => s.id === currentSessionId)
 
   return (
     <div className="flex h-dvh bg-[#212121] text-[#ECECEC]">
       {library.panel && (
         <Suspense fallback={null}>
-          <Library library={library} onApply={applyScope} backendInfo={backendInfo} />
+          <Library library={{ ...library, locked }} onApply={applyScope} backendInfo={backendInfo} />
         </Suspense>
       )}
       {library.removing && <RemoveDialog library={library} />}
@@ -429,44 +383,68 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
           )}
         </header>
 
-        <main className="flex-1 overflow-y-auto px-4 py-6">
-          <div className="mx-auto flex max-w-3xl flex-col gap-7">
-            {messages.length === 0 ? (
-              <div className="mt-16 flex flex-col items-center text-center">
-                <h2 className="text-[22px] font-semibold tracking-tight text-white">
-                  有什么可以帮你的，{user.username}？
-                </h2>
-
-                <div className="mt-7 grid w-full max-w-2xl gap-2.5 sm:grid-cols-3">
-                  {prompts.map((prompt) => (
-                    <button
-                      key={prompt}
-                      type="button"
-                      onClick={() => handleSend(prompt)}
-                      className="rounded-2xl border border-[#343434] bg-[#2A2A2A]/60 p-3.5 text-left text-xs leading-relaxed text-[#D4D4D4] transition-colors hover:border-[#4A4A4A] hover:bg-[#2F2F2F]"
-                    >
-                      {prompt}
-                    </button>
-                  ))}
+        <div className="relative min-h-0 flex-1">
+          <main ref={history.scroller} onScroll={history.trackPosition}
+            className="h-full overflow-y-auto px-4 py-6 [overflow-anchor:none]">
+            <div ref={history.content} className="mx-auto flex max-w-3xl flex-col gap-7">
+              {older.cursor && (
+                <button type="button" onClick={history.loadOlder} disabled={older.status === 'loading'}
+                  className="self-center rounded-full border border-[#424242] px-3.5 py-2 text-xs text-[#B4B4B4] hover:bg-[#2F2F2F] disabled:opacity-50">
+                  {older.status === 'loading' ? '正在加载…' : older.status === 'error' ? '加载失败，点击重试' : '加载更早的消息'}
+                </button>
+              )}
+              {locked ? (
+                <div role={history.state === 'loading' ? 'status' : 'alert'} className="mt-16 flex flex-col items-center gap-3 text-center text-sm text-[#B4B4B4]">
+                  {history.state === 'loading' ? (
+                    <><Loader2 className="h-5 w-5 animate-spin" />正在加载对话</>
+                  ) : history.state === 'missing' ? (
+                    <>对话不存在或已删除<button type="button" className="underline" onClick={handleNewChat}>开始新对话</button></>
+                  ) : (
+                    <>加载对话失败<button type="button" className="underline" onClick={() => selectSession(currentSession)}>重新加载对话</button></>
+                  )}
                 </div>
-              </div>
-            ) : (
-              messages.map((msg) => (
-                <MessageItem
-                  key={msg.id}
-                  msg={msg}
-                  onReadSource={library.open}
-                  onResolveApproval={handleResolveApproval}
-                />
-              ))
-            )}
-            <div ref={bottomRef} />
-          </div>
-        </main>
+              ) : messages.length === 0 ? (
+                <div className="mt-16 flex flex-col items-center text-center">
+                  <h2 className="text-[22px] font-semibold tracking-tight text-white">
+                    有什么可以帮你的，{user.username}？
+                  </h2>
+
+                  <div className="mt-7 grid w-full max-w-2xl gap-2.5 sm:grid-cols-3">
+                    {prompts.map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        onClick={() => handleSend(prompt)}
+                        className="rounded-2xl border border-[#343434] bg-[#2A2A2A]/60 p-3.5 text-left text-xs leading-relaxed text-[#D4D4D4] transition-colors hover:border-[#4A4A4A] hover:bg-[#2F2F2F]"
+                      >
+                        {prompt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                messages.map((msg) => (
+                  <MessageItem
+                    key={msg.id}
+                    msg={msg}
+                    onReadSource={library.open}
+                    onResolveApproval={handleResolveApproval}
+                  />
+                ))
+              )}
+            </div>
+          </main>
+          {history.away && (
+            <button type="button" title="回到最新消息" onClick={history.toBottom}
+              className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full border border-[#515151] bg-[#2F2F2F] p-2 shadow hover:bg-[#383838]">
+              <ArrowDown className="h-4 w-4" />
+            </button>
+          )}
+        </div>
 
         <Composer
           editor={editor} input={input} setInput={setInput}
-          mode={chatMode} setMode={setChatMode} streaming={isStreaming}
+          mode={chatMode} setMode={setChatMode} streaming={isStreaming} locked={locked}
           onSend={handleSend} onStop={handleStop} library={library}
         />
       </div>

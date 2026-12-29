@@ -212,7 +212,7 @@ export default function Library({ library, onApply, backendInfo }) {
             </div>
             <p className="mt-1">限定时关闭联网和 MCP</p>
           </div>
-          <button type="button" className={`${primary} shrink-0`} disabled={!chosen.length} onClick={() => onApply(chosen)}>用所选资料提问</button>
+          <button type="button" className={`${primary} shrink-0`} disabled={library.locked || !chosen.length} onClick={() => onApply(chosen)}>用所选资料提问</button>
         </footer>
       </div>
     </Modal>

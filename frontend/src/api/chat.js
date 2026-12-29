@@ -21,8 +21,12 @@ export async function fetchSessions(query = '', signal) {
   return data.sessions || []
 }
 
-export const fetchSessionMessages = (id, signal) =>
-  authJson(`/api/sessions/${encodeURIComponent(id)}/messages`, '获取历史消息失败', { signal })
+export function fetchSessionMessages(id, signal, beforeId) {
+  const params = new URLSearchParams({ limit: '30' })
+  if (beforeId) params.set('before_id', beforeId)
+  return authJson(`/api/sessions/${encodeURIComponent(id)}/messages?${params}`, '获取历史消息失败',
+    { signal, cache: 'no-store' })
+}
 
 export const deleteSession = (id) =>
   authJson(`/api/sessions/${encodeURIComponent(id)}`, '删除会话失败', { method: 'DELETE' })

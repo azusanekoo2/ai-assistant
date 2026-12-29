@@ -2,7 +2,7 @@ import { useLayoutEffect } from 'react'
 import { ArrowUp, BookOpen, ChevronRight, Square, X } from 'lucide-react'
 
 export default function Composer({
-  editor, input, setInput, mode, setMode, streaming, onSend, onStop, library,
+  editor, input, setInput, mode, setMode, streaming, locked, onSend, onStop, library,
 }) {
   const { scope, missing } = library
   useLayoutEffect(() => {
@@ -39,13 +39,13 @@ export default function Composer({
         )}
         <div className="flex items-end gap-1 sm:gap-2">
           <button
-            type="button" title="查看或选择资料" onClick={() => library.open()}
+            type="button" disabled={locked} title="查看或选择资料" onClick={() => library.open()}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#C9C9C9] hover:bg-[#424242] hover:text-white"
           >
             <BookOpen className="h-4.5 w-4.5" />
           </button>
           <textarea
-            ref={editor} rows={1} value={input} onKeyDown={handleKeyDown}
+            ref={editor} disabled={locked} rows={1} value={input} onKeyDown={handleKeyDown}
             onChange={(e) => setInput(e.target.value)}
             aria-label="消息" placeholder={scope.length ? '向所选资料提问' : '给知识助手发消息'}
             className="max-h-36 min-h-8 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-sm text-[#ECECEC] placeholder-[#9B9B9B] focus:outline-none"
@@ -64,7 +64,7 @@ export default function Composer({
           </button>
           <button
             type="button" onClick={() => streaming ? onStop() : onSend()}
-            disabled={!streaming && (!input.trim() || missing)}
+            disabled={!streaming && (locked || !input.trim() || missing)}
             title={streaming ? '停止生成' : '发送'}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-[#171717] transition-colors hover:bg-[#D4D4D4] disabled:cursor-not-allowed disabled:bg-[#424242] disabled:text-[#212121]"
           >

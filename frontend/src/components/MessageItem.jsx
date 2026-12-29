@@ -16,7 +16,7 @@ export default function MessageItem({ msg, onResolveApproval, onReadSource }) {
 
   if (msg.role === 'user') {
     return (
-      <div className="flex flex-col items-end gap-1.5">
+      <div data-history-message={msg.id} className="flex flex-col items-end gap-1.5">
         {msg.document_scope?.length > 0 && (
           <span className="max-w-[80%] truncate pr-2 text-xs text-[#B4B4B4]" title={msg.document_scope.map((d) => d.filename).join('、')}>
             {msg.document_scope.length === 1 ? `仅查 ${msg.document_scope[0].filename}` : `仅查 ${msg.document_scope.length} 份资料`}
@@ -30,7 +30,7 @@ export default function MessageItem({ msg, onResolveApproval, onReadSource }) {
   }
 
   return (
-    <div className="min-w-0">
+    <div data-history-message={msg.id} className="min-w-0">
       <TracePanel trace={msg.trace} streaming={msg.streaming} />
 
       <ApprovalCard approval={msg.pendingApproval} onResolve={onResolveApproval} />

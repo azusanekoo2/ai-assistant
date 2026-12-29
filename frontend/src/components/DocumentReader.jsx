@@ -136,7 +136,7 @@ export default function DocumentReader({ id, anchor, term, library, onApply, bac
           <Filename doc={doc} library={library} />
           <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-[#B4B4B4]">
             <span>{fileMeta(doc)} · {new Date(doc.created_at).toLocaleDateString('zh-CN')}</span>
-            <button type="button" disabled={busy} className="flex items-center gap-1.5 rounded-full bg-[#363636] px-3 py-1.5 text-[#ECECEC] hover:bg-[#424242] disabled:opacity-50" onClick={() => onApply([doc])}>
+            <button type="button" disabled={library.locked || busy} className="flex items-center gap-1.5 rounded-full bg-[#363636] px-3 py-1.5 text-[#ECECEC] hover:bg-[#424242] disabled:opacity-50" onClick={() => onApply([doc])}>
               <MessageSquare className="h-3.5 w-3.5" />仅问这份
             </button>
           </div>

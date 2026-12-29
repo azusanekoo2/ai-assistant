@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "backend"))
 
 from tests.fake_chat import OfflineChat
+from tests.browser.history import verify_history
 from tests.browser.library import verify_library, verify_keyword, verify_semantic
 
 
@@ -280,6 +281,15 @@ def main():
             verify_recovery(tab, other, embed, capture)
             verify_keyword(tab, embed, capture)
             verify_semantic(tab, embed, capture)
+            history_context = browser.new_context(viewport={"width": 1280, "height": 800})
+            session_tab = history_context.new_page()
+            session_tab.on("pageerror", lambda err: errors.append(str(err)))
+            session_tab.set_default_timeout(7500)
+            try:
+                verify_history(session_tab, base, register, capture)
+            except Exception:
+                capture(session_tab, "failed-history")
+                raise
             assert not errors, errors
         except Exception:
             for idx, page in enumerate(context.pages):
