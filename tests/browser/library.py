@@ -161,3 +161,59 @@ def verify_keyword(tab, embed, capture):
         tab.set_viewport_size({"width": 1280, "height": 800})
     assert before == sum(embed.calls.values())
     print("PASS keyword import with and without API key, dedup, mobile, zero embedding calls", flush=True)
+
+
+def verify_semantic(tab, embed, capture):
+    import rag
+    tab.reload()
+    tab.get_by_title("打开资料库").click()
+    panel = tab.get_by_role("dialog", name="资料库", exact=True)
+    panel.get_by_role("checkbox", name="新文件仅按关键词导入").check()
+    name = "值班联系手册.md"
+    text = "值班前及时核对名单。\n\n" + ("A" * 15500)
+    key = rag.split_text(text)[0]
+    before = sum(embed.calls.values())
+    with tab.expect_response(lambda res: res.url.endswith("/documents/keyword")) as imported:
+        panel.locator('input[type="file"]').set_input_files({
+            "name": name, "mimeType": "text/plain", "buffer": text.encode(),
+        })
+    doc = imported.value.json()
+    panel.get_by_title(name).filter(has_text="个片段").click()
+    panel.get_by_text("仅问这份").click()
+    tab.get_by_role("textbox", name="消息").fill("值班前要做什么？")
+    tab.get_by_title("发送").click()
+    expect(tab.get_by_text("复制代码", exact=True)).to_have_count(2)
+    evidence = tab.get_by_text(re.compile("参考了 [0-9]+ 处文档片段")).last
+    evidence.click()
+    expect(tab.get_by_text("关键词匹配", exact=True).last).to_be_visible()
+    tab.get_by_text("查看上下文").last.click()
+    expect(panel.get_by_role("heading", name=name)).to_be_visible()
+    panel.get_by_role("button", name="启用语义检索").click()
+    confirmation = tab.get_by_role("dialog", name="启用语义检索？")
+    expect(confirmation.get_by_text("预计分 2 批", exact=False)).to_be_visible()
+    expect(confirmation.get_by_text("可能收费", exact=False)).to_be_visible()
+    capture(tab, "semantic-confirm")
+    confirmation.get_by_role("button", name="取消").click()
+    expect(confirmation).to_have_count(0)
+    assert sum(embed.calls.values()) == before
+    embed.block(key)
+    panel.get_by_role("button", name="启用语义检索").click()
+    with tab.expect_response(lambda res: res.url.endswith(f"/{doc['id']}/semantic")) as receipt:
+        confirmation.get_by_role("button", name="确认启用").click()
+    assert receipt.value.status == 202 and receipt.value.request.post_data_json["confirmed"] is True
+    assert embed.started[key].wait(5)
+    expect(panel.get_by_text("正在建立语义索引", exact=False).first).to_be_visible()
+    tab.reload()
+    expect(tab.get_by_role("progressbar")).to_have_attribute("value", "32")
+    embed.gates[key].set()
+    expect(tab.get_by_role("progressbar")).to_have_count(0, timeout=12_000)
+    expect(tab.get_by_role("alert")).to_have_count(0)
+    evidence.click()
+    with tab.expect_response(lambda res: f"/{doc['id']}/chunks?" in res.url) as refreshed:
+        tab.get_by_text("查看上下文").last.click()
+    assert refreshed.value.json()["document"]["index_mode"] == "hybrid"
+    expect(panel.get_by_text("启用语义检索")).to_have_count(0)
+    expect(panel.get_by_role("article").first).to_contain_text("核对名单")
+    assert embed.calls[key] == 1
+    tab.keyboard.press("Escape")
+    print("PASS scoped keyword chat, cancel, confirm, reload upgrade + original citation, one job", flush=True)

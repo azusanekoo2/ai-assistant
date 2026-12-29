@@ -54,6 +54,21 @@ export async function uploadDocument(file, signal, keywordOnly = false) {
     method: 'POST', body, headers: large && !keywordOnly ? { Prefer: 'respond-async' } : {},
     signal: AbortSignal.any([signal, AbortSignal.timeout(600_000)]),
   })
+  return uploadResult(response, signal)
+}
+
+export async function upgradeDocument(docId, plan, signal) {
+  signal = identitySignal(signal)
+  const headers = { 'Content-Type': 'application/json' }
+  if (plan.batches > 1) headers.Prefer = 'respond-async'
+  const response = await authFetch(`/api/documents/${encodeURIComponent(docId)}/semantic`, '建立语义索引失败', {
+    method: 'POST', headers, body: JSON.stringify({ plan_id: plan.plan_id, confirmed: true }),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(180_000)]),
+  })
+  return uploadResult(response, signal)
+}
+
+async function uploadResult(response, signal) {
   const data = await response.json()
   signal.throwIfAborted()
   if (response.status === 202) return { ...data, reused: false, retryAfter: response.headers.get('Retry-After') }

@@ -11,13 +11,16 @@ const jobText = {
 
 export function UploadItem({ job, queue }) {
   const busy = ['uploading', 'waiting', 'processing'].includes(job.state)
+  const label = job.upgradeId && (busy || job.state === 'queued')
+    ? (job.state === 'queued' ? '语义索引排队中' : '正在建立语义索引')
+    : job.keywordOnly && job.state === 'uploading' ? '正在导入原文' : jobText[job.state] || job.message
   const error = job.state === 'error'
   return (
     <div className={`mb-1.5 rounded-xl px-2.5 py-2 text-xs ${error ? 'bg-rose-500/10 text-rose-200' : 'bg-[#272727] text-[#D4D4D4]'}`}>
       <div className="flex items-start justify-between gap-1">
         <div role={error ? 'alert' : 'status'} className="min-w-0 leading-relaxed">
           <p className="truncate font-medium text-[#ECECEC]" title={job.name}>{job.name}</p>
-          <p className="line-clamp-3 break-all" title={job.message}>{job.keywordOnly && job.state === 'uploading' ? '正在导入原文' : jobText[job.state] || job.message}</p>
+          <p className="line-clamp-3 break-all" title={job.message}>{label}</p>
         </div>
         {busy ? <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin" /> : (
           <button type="button" onClick={() => queue.dismiss(job.id)} title={job.state === 'queued' ? '取消排队' : '关闭提示'} className="rounded p-0.5 hover:bg-white/10">

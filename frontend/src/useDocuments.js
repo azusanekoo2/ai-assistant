@@ -82,7 +82,7 @@ export default function useDocuments({ documents: initialDocuments, pendingUploa
     }
     revision.current++
     deleted.current.add(docId)
-    queue.removed(docId)
+    queue.removed(docId, true)
     setDocuments((prev) => prev.filter((d) => d.id !== docId))
     setRemoving(null)
     if (panel) setPanel({})

@@ -163,3 +163,52 @@ test('files retain chosen keyword mode through retries and queue delays', async 
   await setImmediate()
   assert.deepEqual(calls, [['a.txt', true], ['b.txt', true], ['c.txt', true], ['d.txt', false], ['a.txt', true]])
 })
+
+test('one confirmed upgrade, no duplicate POST or automatic upgrade after losing status', async () => {
+  const doc = { id: 'a', filename: 'reference.txt' }
+  const plan = { plan_id: 'plan' }
+  const waits = []
+  const docs = []
+  let posts = 0
+  let jobs
+  const queue = createUploadQueue((next) => { jobs = next }, (doc) => docs.push(doc), {
+    upload: () => assert.fail('not a file'),
+    upgrade: async (id, confirmation) => {
+      assert.equal(id, 'a')
+      assert.equal(confirmation.plan_id, plan.plan_id)
+      posts++
+      return { status: 'pending', upload_id: 'task', reused: false }
+    },
+    follow: async (options) => {
+      const task = Promise.withResolvers()
+      waits.push({ ...options, task })
+      return task.promise
+    },
+  })
+  queue.enableSemantic(doc, plan)
+  queue.enableSemantic(doc, plan)
+  await setImmediate()
+  assert.equal(posts, 1)
+  assert.equal(jobs[0].upgradeId, doc.id)
+  queue.pause(1)
+  queue.enableSemantic(doc, plan)
+  queue.retry(1)
+  assert.equal(waits.length, 2)
+  waits[0].task.resolve({ id: 'late' })
+  waits[1].task.reject(new Error('expired'))
+  await setImmediate()
+  assert.equal(jobs[0].canRetry, false)
+  queue.retry(1)
+  assert.equal(posts, 1)
+  assert.equal(docs.length, 0)
+  queue.enableSemantic(doc, plan)
+  await setImmediate()
+  assert.equal(posts, 2)
+  assert.equal(jobs.length, 1)
+  queue.removed(doc.id, true)
+  assert.ok(waits[2].signal.aborted)
+  waits[2].task.resolve(doc)
+  await setImmediate()
+  assert.equal(docs.length, 0)
+  assert.equal(jobs.length, 0)
+})

@@ -1,4 +1,4 @@
-import { uploadDocument } from './api/documents.js'
+import { upgradeDocument, uploadDocument } from './api/documents.js'
 import { waitForUpload } from './waitForUpload.js'
 
 const PARALLEL = 2
@@ -13,12 +13,12 @@ function invalidReason(file) {
 /** 队列只在已登录工作区内存中存在。组件只看到快照，文件与任务号不会写入浏览器存储。 */
 export function createUploadQueue(
   onJobs, onDocument,
-  { upload = uploadDocument, follow = waitForUpload } = {},
+  { upload = uploadDocument, follow = waitForUpload, upgrade = upgradeDocument } = {},
 ) {
   let jobs = []
   let sequence = 0
-  const notify = () => onJobs(jobs.map(({ id, name, state, message, uploadId, file, docId, completed, total, keywordOnly }) => ({
-    id, name, state, message, docId, completed, total, keywordOnly, canRetry: Boolean(file || uploadId), resumable: Boolean(uploadId),
+  const notify = () => onJobs(jobs.map(({ id, name, state, message, uploadId, file, docId, completed, total, keywordOnly, upgradeId }) => ({
+    id, name, state, message, docId, completed, total, keywordOnly, upgradeId, canRetry: Boolean(file || uploadId), resumable: Boolean(uploadId),
   })))
 
   function pump() {
@@ -49,7 +49,9 @@ export function createUploadQueue(
       if (!job.uploadId) {
         let result
         try {
-          result = await upload(job.file, signal, job.keywordOnly)
+          result = job.upgradeId
+            ? await upgrade(job.upgradeId, job.plan, signal)
+            : await upload(job.file, signal, job.keywordOnly)
         } catch (error) {
           if (!error.uploadId || signal.aborted) throw error
           result = { status: 'pending', upload_id: error.uploadId, retryAfter: error.retryAfter, reused: true }
@@ -57,7 +59,7 @@ export function createUploadQueue(
         signal.throwIfAborted()
         if (result.status === 'pending' && result.upload_id) {
           job.uploadId = result.upload_id
-          job.duplicate = result.reused
+          job.duplicate = result.reused && !job.upgradeId
           retryAfter = result.retryAfter
           job.state = job.duplicate ? 'waiting' : 'processing'
           onProgress(result)
@@ -73,9 +75,9 @@ export function createUploadQueue(
       if (!doc?.id) throw new Error('服务返回异常，请刷新文档列表')
       onDocument(doc)
       job.docId = doc.id
-      job.state = doc.reused ? 'reused' : 'done'
+      job.state = doc.reused && !job.upgradeId ? 'reused' : 'done'
       job.message = doc.reused ? `内容已存在，已复用「${doc.filename}」的索引。` : '已添加'
-      job.file = job.uploadId = null
+      job.file = job.uploadId = job.plan = null
     } catch (error) {
       if (signal.aborted) return
       job.state = 'error'
@@ -109,14 +111,23 @@ export function createUploadQueue(
       }
       pump()
     },
+    enableSemantic(doc, plan) {
+      // 只有刚确认的请求允许发起一次 POST。失败时只能继续查进度或重新确认。
+      const related = (job) => job.upgradeId === doc.id
+      if (jobs.some((job) => related(job) && (job.controller || job.uploadId || job.state === 'queued'))) return
+      jobs = jobs.filter((job) => !related(job))
+      jobs.push({ id: ++sequence, name: doc.filename, state: 'queued', upgradeId: doc.id, plan })
+      pump()
+    },
     restore(pending = []) {
       // 只恢复任务号，不从本地存储读取文件。不要为当前仍在 POST 的同名任务重复订阅。
       for (const task of pending) {
         if (!task.upload_id || jobs.some((j) => j.uploadId === task.upload_id ||
-            (j.name === task.filename && j.state === 'uploading'))) continue
+            (task.upgrade_id && j.upgradeId === task.upgrade_id && j.state === 'uploading') ||
+            (!task.upgrade_id && j.name === task.filename && j.state === 'uploading'))) continue
         jobs.push({
           id: ++sequence, name: task.filename, uploadId: task.upload_id, state: 'queued',
-          duplicate: false, total: task.total_chunks, completed: task.processed_chunks,
+          upgradeId: task.upgrade_id, duplicate: false, total: task.total_chunks, completed: task.processed_chunks,
         })
       }
       if (pending.length) pump()
@@ -140,9 +151,10 @@ export function createUploadQueue(
       jobs = jobs.filter((job) => job.id !== id || job.controller)
       notify()
     },
-    removed(docId) {
-      jobs = jobs.filter((job) => job.docId !== docId)
-      notify()
+    removed(docId, deleted = false) {
+      if (deleted) jobs.filter((job) => job.upgradeId === docId).forEach(stop)
+      jobs = jobs.filter((job) => job.docId !== docId && !(deleted && job.upgradeId === docId))
+      pump()
     },
     clear() {
       jobs.forEach(stop)

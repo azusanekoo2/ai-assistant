@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "backend"))
 
 from tests.fake_chat import OfflineChat
-from tests.browser.library import verify_library, verify_keyword
+from tests.browser.library import verify_library, verify_keyword, verify_semantic
 
 
 class OfflineEmbeddings:
@@ -278,6 +278,7 @@ def main():
             verify_library(tab, embed, capture)
             verify_recovery(tab, other, embed, capture)
             verify_keyword(tab, embed, capture)
+            verify_semantic(tab, embed, capture)
             assert not errors, errors
         except Exception:
             for idx, page in enumerate(context.pages):
