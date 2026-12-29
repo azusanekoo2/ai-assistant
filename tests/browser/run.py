@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "backend"))
 
 from tests.fake_chat import OfflineChat
+from tests.browser.duplicates import verify_duplicates
 from tests.browser.focus import verify_focus
 from tests.browser.markdown import verify_images
 from tests.browser.history import verify_history
@@ -300,6 +301,7 @@ def main():
             try:
                 verify_focus(focus_tab, base, register, embed, capture)
                 verify_images(focus_tab, capture)
+                verify_duplicates(focus_tab, embed, capture)
             except Exception:
                 capture(focus_tab, "failed-focus")
                 raise

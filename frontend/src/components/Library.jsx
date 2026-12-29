@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
-import { ArrowLeft, BookOpen, Check, FileText, Loader2, Upload, X } from 'lucide-react'
+import { Fragment, useEffect, useState } from 'react'
+import { ArrowLeft, BookOpen, Check, Files, FileText, Loader2, Upload, X } from 'lucide-react'
+import useDuplicateReview from '../useDuplicateReview'
 import { searchDocuments } from '../api/documents'
 import { UploadItem } from './DocumentSection'
 import { fileMeta, Highlight, iconButton, Modal, primary, SearchField, UploadButton } from './LibraryControls'
@@ -62,6 +63,11 @@ function LibraryRow({ doc, current, term, checked, disabled, onToggle, onOpen })
         <span className="mt-1 flex flex-wrap items-center gap-1 text-xs text-[#ABABAB]">
           <FileText className="h-3 w-3" />{fileMeta(doc)}
         </span>
+        {doc.group && (
+          <span className="mt-1 block truncate text-xs text-[#ABABAB]">
+            {new Date(doc.created_at).toLocaleDateString('zh-CN')}{doc.index_mode !== 'keyword' && ` · ${doc.embedding_model || '旧版向量'}`}
+          </span>
+        )}
         {term && doc.excerpt && (
           <span className="mt-1.5 line-clamp-2 break-all text-xs leading-relaxed text-[#B4B4B4]">
             <Highlight text={doc.excerpt} term={term} />
@@ -84,18 +90,22 @@ export default function Library({ library, onApply, backendInfo }) {
     setDetail(Boolean(panel.id))
   }, [panel])
   const term = search.trim()
-  const lookup = useSearch(term, documents)
+  const [review, setReview] = useState(false)
+  const duplicates = useDuplicateReview(review, documents)
+  const normal = useSearch(term, documents)
+  const lookup = review ? duplicates : normal
   const limit = backendInfo.maxSelected || 10
   const chosen = documents.filter((doc) => selection.includes(doc.id))
   const active = lookup.results.find((d) => d.id === target.id) || lookup.results[0]
-  const activeId = target.id && !term ? target.id : active?.id
+  const activeId = target.id && !term && !review ? target.id : active?.id
   const anchor = target.id === activeId && target.chunk ? target.chunk : active?.chunk_index
   const pending = jobs.filter((job) => job.state !== 'done')
 
   const updateSearch = (value) => {
+    setReview(false)
     setSearch(value)
     setTarget({})
-    if (value.trim() !== term) lookup.reset()
+    if (value.trim() !== term) normal.reset()
   }
   const toggle = (doc) => {
     setSelection((prev) => prev.includes(doc.id)
@@ -162,12 +172,29 @@ export default function Library({ library, onApply, backendInfo }) {
                   )}
                 </div>
               )}
-              <p className="mt-3 flex items-center justify-between px-1 text-xs text-[#AFAFAF]">
-                <span>{term ? '搜索结果' : '最近上传'}</span>
+              <div className="mt-2 flex items-center gap-1.5 px-1 text-xs text-[#AFAFAF]">
+                <span>{review ? (lookup.busy ? '检查中' : lookup.error ? '重复资料' : `重复资料 · ${lookup.total} 组`) : term ? '搜索结果' : '最近上传'}</span>
                 {(lookup.busy || library.refreshing) && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              </p>
+                <button type="button" aria-pressed={review} disabled={!review && documents.length < 2}
+                  className="ml-auto inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[#D4D4D4] hover:bg-white/10 disabled:opacity-40"
+                  onClick={() => {
+                    updateSearch('')
+                    setReview(!review)
+                    setDetail(false)
+                    if (!review) library.refresh()
+                  }}>
+                  <Files className="h-3.5 w-3.5" />{review ? '返回全部' : '查找重复'}
+                </button>
+              </div>
             </div>
             <div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2.5 pb-3">
+              {review && (
+                <div className="space-y-1 px-2.5 py-1 text-xs leading-relaxed text-[#B4B4B4]">
+                  <p>同组资料的原文片段和顺序一致。仅供核对，不会自动合并或删除。</p>
+                  {lookup.skipped > 0 && <p className="text-amber-200">有 {lookup.skipped} 份资料片段不完整，已跳过。</p>}
+                  {lookup.outdated && <p>资料已有更新。<button type="button" className="underline" onClick={library.refresh}>刷新资料</button></p>}
+                </div>
+              )}
               {pending.map((job) => <UploadItem key={job.id} job={job} queue={queue} />)}
               {library.error && <p role="alert" className="p-2 text-xs text-rose-300">{library.error}</p>}
               {lookup.error && (
@@ -176,15 +203,20 @@ export default function Library({ library, onApply, backendInfo }) {
                 </div>
               )}
               {lookup.results.map((doc) => (
-                <LibraryRow key={doc.id} doc={doc} current={doc.id === activeId} term={term}
-                  checked={selection.includes(doc.id)} disabled={chosen.length >= limit && !selection.includes(doc.id)}
-                  onToggle={() => toggle(doc)}
-                  onOpen={() => { setTarget({ id: doc.id, chunk: doc.chunk_index }); setDetail(true) }}
-                />
+                <Fragment key={doc.id}>
+                  {doc.groupSize && (
+                    <h3 className="px-3 pt-3 pb-1 text-xs font-medium text-[#D4D4D4]">第 {doc.group} 组 · {doc.groupSize} 份</h3>
+                  )}
+                  <LibraryRow doc={doc} current={doc.id === activeId} term={term}
+                    checked={selection.includes(doc.id)} disabled={chosen.length >= limit && !selection.includes(doc.id)}
+                    onToggle={() => toggle(doc)}
+                    onOpen={() => { setTarget({ id: doc.id, chunk: doc.chunk_index }); setDetail(true) }}
+                  />
+                </Fragment>
               ))}
               {!lookup.busy && !lookup.error && !lookup.results.length && (
                 <p className="p-4 text-center text-sm leading-relaxed text-[#AFAFAF]">
-                  {term ? '未找到相关资料' : '可多选或拖入 TXT、MD 和 PDF 文件，单个文件最大 10 MB。'}
+                  {review ? '没有找到重复资料' : term ? '未找到相关资料' : '可多选或拖入 TXT、MD 和 PDF 文件，单个文件最大 10 MB。'}
                 </p>
               )}
               {lookup.more && <button type="button" disabled={lookup.busy} className="w-full p-2 text-xs text-[#D4D4D4] hover:text-white" onClick={lookup.loadMore}>加载更多</button>}
@@ -199,7 +231,7 @@ export default function Library({ library, onApply, backendInfo }) {
             ) : (
               <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm text-[#AFAFAF]">
                 <BookOpen className="h-7 w-7" />
-                {term ? (lookup.busy ? '正在查找资料…' : '换个关键词试试') : '上传资料后，可在这里阅读和查找原文片段。'}
+                {review ? (lookup.busy ? '正在核对原文…' : '可返回全部资料查看与搜索。') : term ? (lookup.busy ? '正在查找资料…' : '换个关键词试试') : '上传资料后，可在这里阅读和查找原文片段。'}
               </div>
             )}
           </div>

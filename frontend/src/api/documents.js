@@ -102,3 +102,7 @@ export function renameDocument(id, filename) {
     method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ filename }),
   })
 }
+
+export function fetchDuplicateGroups(signal) {
+  return authJson('/api/documents/duplicates', '检查重复资料失败', { signal, cache: 'no-store' })
+}
