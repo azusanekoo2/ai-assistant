@@ -11,6 +11,7 @@ import db
 import document_store
 import rag
 import semantic_index
+import session_store
 import upload_index
 
 router = APIRouter(tags=["文档资料"])
@@ -184,6 +185,19 @@ def read_document(
             current_user["id"], doc, endpoint, model, rag.EMBED_BATCH_SIZE,
         )
     return result
+
+
+@router.get("/api/documents/{doc_id}/references", summary="按文档 ID 查询曾经选中或引用它的本人会话")
+def document_references(
+    doc_id: str,
+    limit: int = Query(default=5, ge=1, le=30),
+    offset: int = Query(default=0, ge=0, le=10_000_000),
+    current_user: dict = Depends(auth.get_current_user),
+):
+    result = session_store.document_references(current_user["id"], doc_id, limit=limit, offset=offset)
+    if result is None:
+        raise HTTPException(status_code=404, detail="文档不存在或已被删除")
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 class RenameDocument(BaseModel):

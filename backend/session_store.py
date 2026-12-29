@@ -278,3 +278,50 @@ def get_user_usage(
         "completion_tokens": completion_tokens,
         "total_tokens": prompt_tokens + completion_tokens,
     }
+
+
+def document_references(user_id, doc_id, *, limit=5, offset=0, db_path=None):
+    """统计明确指向文档的提问和回答，同一条回答的多个片段只计一次。"""
+    with get_conn(db_path) as conn:
+        conn.execute("BEGIN")
+        if not conn.execute(
+            "SELECT 1 FROM documents WHERE user_id = ? AND id = ?", (user_id, doc_id),
+        ).fetchone():
+            return None
+        # 文档 ID 为十六进制，先跳过不含 ID 的旧消息，再逐项核对结构化引用。
+        # 仅包含文件名或内容中的同一段字符不会被计入，损坏的 JSON 也不影响其余结果。
+        rows = conn.execute(
+            """SELECT s.id, s.title, m.id AS message_id, m.created_at, m.role,
+                      CASE WHEN m.role='user' THEN m.scope_json ELSE m.sources_json END AS refs
+               FROM sessions s JOIN messages m ON m.session_id=s.id
+               WHERE s.user_id=? AND (
+                   (m.role='user' AND instr(m.scope_json, ?) > 0)
+                   OR (m.role='assistant' AND instr(m.sources_json, ?) > 0)
+               )""", (user_id, doc_id, doc_id),
+        )
+        sessions = {}
+        for row in rows:
+            try:
+                refs = json.loads(row["refs"])
+            except (ValueError, TypeError, RecursionError):
+                continue
+            question = row["role"] == "user"
+            key = "id" if question else "doc_id"
+            if not isinstance(refs, list) or not any(
+                isinstance(r, dict) and r.get(key) == doc_id and r.get("type") != "web" for r in refs
+            ):
+                continue
+            entry = sessions.setdefault(row["id"], {
+                "id": row["id"], "title": row["title"], "questions": 0, "answers": 0,
+                "last_message_id": 0,
+            })
+            entry["questions" if question else "answers"] += 1
+            if row["message_id"] > entry["last_message_id"]:
+                entry.update(last_message_id=row["message_id"], last_used_at=row["created_at"])
+    ordered = sorted(sessions.values(), key=lambda entry: -entry["last_message_id"])
+    return {
+        "sessions": ordered[offset:offset + limit],
+        "total": len(ordered), "has_more": offset + limit < len(ordered),
+        "questions": sum(s["questions"] for s in ordered),
+        "answers": sum(s["answers"] for s in ordered),
+    }
