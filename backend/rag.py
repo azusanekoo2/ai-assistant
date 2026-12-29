@@ -188,6 +188,10 @@ async def embed_texts(texts: list[str]) -> tuple[list[list[float]], str]:
 class UploadBusy(Exception):
     """相同内容仍在后台处理中。"""
 
+    def __init__(self, message: str, upload_id: str | None = None):
+        super().__init__(message)
+        self.upload_id = upload_id
+
 
 WAIT_SECONDS = 15
 
@@ -246,9 +250,9 @@ async def ingest_document(
                 if existing:
                     return existing
                 break
-            except upload_index.Pending:
+            except upload_index.Pending as pending:
                 if loop.time() >= deadline:
-                    raise UploadBusy("相同文档正在处理，请稍后刷新文档列表") from None
+                    raise UploadBusy("相同文档正在处理，请稍后查看", pending.upload_id) from None
                 await asyncio.sleep(min(delay, max(0, deadline - loop.time())))
                 delay = min(delay * 2, 1.0)
 

@@ -123,7 +123,8 @@ def init_db(db_path: Path | None = None) -> None:
             """
         )
 
-        conn.execute(upload_index.SCHEMA)
+        conn.execute("BEGIN IMMEDIATE")
+        upload_index.initialize(conn)
 
         # 平滑迁移：为阶段 2/3 老库补齐新列，确保历史数据零丢失
         session_cols = _table_columns(conn, "sessions")

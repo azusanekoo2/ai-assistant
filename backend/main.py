@@ -9,7 +9,7 @@ import uvicorn
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, HTTPException, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
@@ -21,6 +21,7 @@ import chat_stream
 import db
 from mcp_bridge import mcp_manager
 import rag
+import upload_index
 
 # 重新导出供 evals / tests 兼容引用
 MAX_TOOL_ROUNDS = agent.MAX_TOOL_ROUNDS
@@ -66,6 +67,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Retry-After"],
 )
 
 
@@ -238,11 +240,31 @@ async def upload_document(
             raw_bytes=raw_bytes,
         )
     except rag.UploadBusy as exc:
-        raise HTTPException(status_code=409, detail=str(exc), headers={"Retry-After": "5"})
+        payload = {"detail": str(exc)}
+        if exc.upload_id:
+            payload.update(status="pending", upload_id=exc.upload_id)
+        return JSONResponse(payload, status_code=409, headers=_upload_headers(pending=True))
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"向量化或入库失败: {exc}")
+    except Exception:
+        # SDK 原始错误可能带密钥或请求正文。
+        raise HTTPException(status_code=502, detail="文档处理失败，请稍后重试") from None
+
+
+def _upload_headers(*, pending: bool):
+    headers = {"Cache-Control": "no-store"}
+    if pending:
+        headers["Retry-After"] = str(upload_index.RETRY_SECONDS)
+    return headers
+
+
+@app.get("/api/documents/uploads/{upload_id}", summary="查询本账号内的重复上传进度")
+def upload_status(upload_id: str, current_user: dict = Depends(auth.get_current_user)):
+    with db.get_conn() as conn:
+        result = upload_index.get_status(conn, current_user["id"], upload_id)
+    if not result:
+        raise HTTPException(status_code=404, detail="任务已结束或不存在", headers=_upload_headers(pending=False))
+    return JSONResponse(result, headers=_upload_headers(pending=result["status"] == "pending"))
 
 
 @app.delete("/api/documents/{doc_id}", summary="删除当前用户的知识库文档")
