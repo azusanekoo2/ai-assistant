@@ -11,9 +11,12 @@ export default function useConversationHistory(initial, library, streamRef, setS
   const [input, setInput] = useState('')
   const [state, setState] = useState('ready')
   const [older, setOlder] = useState({ cursor: initial.beforeId, status: 'ready' })
+  const [newer, setNewer] = useState({ status: 'ready' })
+  const [targetId, setTargetId] = useState(null)
+  const locate = useRef(null)
   const drafts = useRef(new Map())
   const history = useRef(null)
-  const previous = useRef(null)
+  const paging = useRef(null)
   const scroller = useRef(null)
   const content = useRef(null)
   const anchor = useRef(null)
@@ -23,7 +26,7 @@ export default function useConversationHistory(initial, library, streamRef, setS
   const trackPosition = () => {
     const el = scroller.current
     if (!el) return
-    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 72
+    const near = !targetId && el.scrollHeight - el.scrollTop - el.clientHeight < 72
     follow.current = near
     setAway(!near)
   }
@@ -35,11 +38,24 @@ export default function useConversationHistory(initial, library, streamRef, setS
     if (el) el.scrollTop = el.scrollHeight
   }
 
+  const jumpTo = (id) => {
+    const el = scroller.current
+    const node = content.current?.querySelector(`[data-history-message="${id}"]`)
+    if (!el || !node) return
+    const bounds = node.getBoundingClientRect()
+    const margin = Math.max(20, (el.clientHeight - bounds.height) / 2)
+    el.scrollTop += bounds.top - el.getBoundingClientRect().top - margin
+  }
+
   useLayoutEffect(() => {
     const el = scroller.current
     const position = anchor.current
     if (!el) return
-    if (position) {
+    if (locate.current) {
+      follow.current = false
+      jumpTo(locate.current)
+      locate.current = null
+    } else if (position) {
       anchor.current = null
       if (position.node.isConnected) {
         el.scrollTop += position.node.getBoundingClientRect().top - position.top
@@ -63,7 +79,7 @@ export default function useConversationHistory(initial, library, streamRef, setS
     const cancel = () => {
       streamRef.current?.abort()
       history.current?.abort()
-      previous.current?.abort()
+      paging.current?.abort()
       drafts.current.clear()
     }
     initial.identity.addEventListener('abort', cancel, { once: true })
@@ -74,20 +90,23 @@ export default function useConversationHistory(initial, library, streamRef, setS
   }, [initial.identity, streamRef])
 
   const keepDraft = () => {
-    if (state !== 'ready') return
+    if (state !== 'ready' || targetId) return
     if (input) drafts.current.set(active.current, { input, scope: library.scope })
     else drafts.current.delete(active.current)
   }
 
-  const switchTo = (session, { discard = false } = {}) => {
+  const switchTo = (session, { discard = false, target = null } = {}) => {
     if (discard) drafts.current.delete(active.current)
     else keepDraft()
     streamRef.current?.abort()
     history.current?.abort()
-    previous.current?.abort()
-    previous.current = null
+    paging.current?.abort()
+    paging.current = null
     anchor.current = null
-    follow.current = true
+    locate.current = null
+    setTargetId(target)
+    setNewer({ status: 'ready' })
+    follow.current = !target
     setAway(false)
     const id = session?.id ?? null
     active.current = id
@@ -105,11 +124,14 @@ export default function useConversationHistory(initial, library, streamRef, setS
     const controller = new AbortController()
     history.current = controller
     try {
-      const data = await fetchSessionMessages(session.id, controller.signal)
+      const data = await fetchSessionMessages(session.id, controller.signal, { around: options?.target })
       controller.signal.throwIfAborted()
       const draft = drafts.current.get(session.id)
+      if (options?.target && data.target_id !== options.target) throw new Error('目标消息不可用')
+      locate.current = data.target_id
       setMessages(data.messages || [])
       setCurrent(data.session)
+      setNewer({ cursor: data.after_id, status: 'ready' })
       if (draft) library.setScope(draft.scope)
       else library.restoreScope(data.messages || [])
       setOlder({ cursor: data.before_id, status: 'ready' })
@@ -125,22 +147,27 @@ export default function useConversationHistory(initial, library, streamRef, setS
     if (draft) library.setScope(draft.scope)
   }
 
-  const loadOlder = async () => {
-    if (!older.cursor || previous.current || state !== 'ready' || !currentSession) return
+  const loadPage = async (direction) => {
+    const prepend = direction === 'before'
+    const cursor = prepend ? older.cursor : newer.cursor
+    const setPage = prepend ? setOlder : setNewer
+    if (!cursor || paging.current || state !== 'ready' || !currentSession) return
     const controller = new AbortController()
-    previous.current = controller
-    setOlder((prev) => ({ ...prev, status: 'loading' }))
+    paging.current = controller
+    setPage((prev) => ({ ...prev, status: 'loading' }))
     try {
-      const page = await fetchSessionMessages(currentSession.id, controller.signal, older.cursor)
+      const page = await fetchSessionMessages(currentSession.id, controller.signal, { [direction]: cursor })
       controller.signal.throwIfAborted()
-      const first = content.current?.querySelector('[data-history-message]')
-      if (first) anchor.current = { node: first, top: first.getBoundingClientRect().top }
-      setOlder({ cursor: page.before_id, status: 'ready' })
-      setMessages((prev) => [...page.messages, ...prev])
+      if (prepend) {
+        const first = content.current?.querySelector('[data-history-message]')
+        if (first) anchor.current = { node: first, top: first.getBoundingClientRect().top }
+      }
+      setPage({ cursor: prepend ? page.before_id : page.after_id, status: 'ready' })
+      setMessages((prev) => prepend ? [...page.messages, ...prev] : [...prev, ...page.messages])
     } catch {
-      if (!controller.signal.aborted) setOlder((prev) => ({ ...prev, status: 'error' }))
+      if (!controller.signal.aborted) setPage((prev) => ({ ...prev, status: 'error' }))
     } finally {
-      if (previous.current === controller) previous.current = null
+      if (paging.current === controller) paging.current = null
     }
   }
 
@@ -152,7 +179,9 @@ export default function useConversationHistory(initial, library, streamRef, setS
 
   return {
     currentSession, messages, setMessages, input, setInput, state, older, scroller, content, away,
-    selectSession, acceptSession, loadOlder, newChat, toBottom, trackPosition,
+    selectSession, acceptSession, newChat, toBottom, trackPosition, newer, targetId,
+    loadOlder: () => loadPage('before'), loadNewer: () => loadPage('after'),
+    locateTarget: () => jumpTo(targetId),
     isActive: (id) => active.current === id,
     forgetDraft: (id) => drafts.current.delete(id),
   }

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, FileText, Loader2, MessageSquare, Pencil, Trash2, X } from 'lucide-react'
+import { Check, FileText, Loader2, MessageSquare, MessagesSquare, Pencil, Trash2, X } from 'lucide-react'
 import { focusScope } from '../documentScope'
 import ChunkNavigation from './ChunkNavigation'
 import CopyButton from './CopyButton'
+import RelatedConversations from './RelatedConversations'
 import SemanticUpgrade from './SemanticUpgrade'
 import { readChunks } from '../api/documents'
 import { fileMeta, Highlight, iconButton, SearchField } from './LibraryControls'
@@ -10,7 +11,7 @@ import { fileMeta, Highlight, iconButton, SearchField } from './LibraryControls'
 const PAGE_SIZE = 6
 const pageOf = (index) => Math.floor((index - 1) / PAGE_SIZE) + 1
 
-function Filename({ doc, library }) {
+function Filename({ doc, library, related, onRelated }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
@@ -33,6 +34,10 @@ function Filename({ doc, library }) {
     return (
       <div className="flex min-w-0 items-center gap-1">
         <h3 className="min-w-0 flex-1 truncate text-[15px] font-semibold" title={doc.filename}>{doc.filename}</h3>
+        <button type="button" title="相关会话" aria-pressed={related} onClick={onRelated}
+          className={`${iconButton} ${related ? 'bg-white/10 text-white' : ''}`}>
+          <MessagesSquare className="h-4 w-4" />
+        </button>
         <button type="button" title="重命名文档" className={iconButton} onClick={() => { setEditing(true); setDraft(doc.filename); setError('') }}>
           <Pencil className="h-4 w-4" />
         </button>
@@ -61,6 +66,7 @@ function Filename({ doc, library }) {
 }
 
 export default function DocumentReader({ id, anchor, term, library, onApply, backendInfo, detail }) {
+  const [related, setRelated] = useState(false)
   const [query, setQuery] = useState('')
   const [focus, setFocus] = useState(anchor)
   const [page, setPage] = useState(anchor ? pageOf(anchor) : 1)
@@ -134,27 +140,28 @@ export default function DocumentReader({ id, anchor, term, library, onApply, bac
     <div className="flex min-h-0 flex-1 flex-col" aria-label="文档预览">
       {doc && (
         <div className="shrink-0 px-4 pt-3 pb-2 md:px-6 md:pt-4">
-          <Filename doc={doc} library={library} />
+          <Filename doc={doc} library={library} related={related} onRelated={() => setRelated((v) => !v)} />
           <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-[#B4B4B4]">
             <span>{fileMeta(doc)} · {new Date(doc.created_at).toLocaleDateString('zh-CN')}</span>
             <button type="button" disabled={library.locked || busy} className="flex items-center gap-1.5 rounded-full bg-[#363636] px-3 py-1.5 text-[#ECECEC] hover:bg-[#424242] disabled:opacity-50" onClick={() => onApply([doc])}>
               <MessageSquare className="h-3.5 w-3.5" />仅问这份
             </button>
           </div>
-          {doc.index_mode === 'keyword' && result?.semantic_upgrade && (
+          {!related && doc.index_mode === 'keyword' && result?.semantic_upgrade && (
             <SemanticUpgrade doc={doc} plan={result.semantic_upgrade} library={library} />
           )}
-          {result && result.document.index_mode !== 'keyword' && (!result.document.index_compatible || !backendInfo.embeddingConfigured) && (
+          {!related && result && result.document.index_mode !== 'keyword' && (!result.document.index_compatible || !backendInfo.embeddingConfigured) && (
             <p className="mt-2 text-xs leading-relaxed text-amber-200">
               {!result.document.index_compatible ? '向量来源不兼容或无法确认，当前使用关键词检索。' : '未配置向量服务，当前使用关键词检索。'}
             </p>
           )}
-          <div className="mt-3">
+          <div className={related ? 'hidden' : 'mt-3'}>
             <SearchField value={query} onChange={(value) => { setQuery(value); navigate(1) }} label="在这份文档中查找" />
           </div>
         </div>
       )}
-      <div ref={scroll} className="min-h-0 flex-1 overflow-y-auto px-4 py-2 md:px-6" aria-busy={busy}>
+      {related && <RelatedConversations id={id} onOpen={library.openConversation} onBack={() => setRelated(false)} />}
+      <div ref={scroll} hidden={related} className="min-h-0 flex-1 overflow-y-auto px-4 py-2 md:px-6" aria-busy={busy}>
         {busy ? <Loader2 role="status" aria-label="加载片段" className="mx-auto mt-7 h-5 w-5 animate-spin text-[#B4B4B4]" /> : (
           <>
             {!result?.total && <p className="py-8 text-center text-sm text-[#AFAFAF]">没有匹配的片段</p>}
@@ -185,7 +192,7 @@ export default function DocumentReader({ id, anchor, term, library, onApply, bac
           </>
         )}
       </div>
-      {result && (
+      {!related && result && (
         <ChunkNavigation key={clean} page={page} pages={pages} busy={busy} total={result.total}
           clean={clean} navigate={navigate} jump={showContext} />
       )}

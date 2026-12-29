@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "backend"))
 
 from tests.fake_chat import OfflineChat
+from tests.browser.anchors import verify_anchors
 from tests.browser.duplicates import verify_duplicates
 from tests.browser.focus import verify_focus
 from tests.browser.markdown import verify_images
@@ -304,6 +305,14 @@ def main():
                 verify_duplicates(focus_tab, embed, capture)
             except Exception:
                 capture(focus_tab, "failed-focus")
+                raise
+            anchor_tab = browser.new_page(viewport={"width": 1280, "height": 800})
+            anchor_tab.on("pageerror", lambda err: errors.append(str(err)))
+            anchor_tab.set_default_timeout(7500)
+            try:
+                verify_anchors(anchor_tab, base, register, capture)
+            except Exception:
+                capture(anchor_tab, "failed-anchor")
                 raise
             assert not errors, errors
         except Exception:

@@ -21,9 +21,11 @@ export async function fetchSessions(query = '', signal) {
   return data.sessions || []
 }
 
-export function fetchSessionMessages(id, signal, beforeId) {
+export function fetchSessionMessages(id, signal, { before, around, after } = {}) {
   const params = new URLSearchParams({ limit: '30' })
-  if (beforeId) params.set('before_id', beforeId)
+  if (before) params.set('before_id', before)
+  if (around) params.set('around_id', around)
+  if (after) params.set('after_id', after)
   return authJson(`/api/sessions/${encodeURIComponent(id)}/messages?${params}`, '获取历史消息失败',
     { signal, cache: 'no-store' })
 }

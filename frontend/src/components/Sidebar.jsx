@@ -1,3 +1,4 @@
+import { Highlight } from './LibraryControls'
 import DocumentSection from './DocumentSection'
 import {
   Loader2,
@@ -61,7 +62,7 @@ export default function Sidebar({
             type="text"
             value={sessionQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="搜索对话"
+            placeholder="搜索对话" aria-label="搜索对话"
             className="w-full min-w-0 bg-transparent text-xs text-[#ECECEC] placeholder-[#7A7A7A] focus:outline-none"
           />
           {sessionQuery && (
@@ -106,7 +107,14 @@ export default function Sidebar({
                     aria-current={active ? 'true' : undefined}
                     className="flex min-w-0 flex-1 items-center gap-2 text-left">
                     <MessageSquare className="h-3.5 w-3.5 shrink-0 text-[#8E8E8E]" />
-                    <span className="truncate">{session.title}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate"><Highlight text={session.title} term={sessionQuery.trim()} /></span>
+                      {sessionQuery.trim() && session.excerpt && (
+                        <span className="mt-1 line-clamp-2 break-all text-xs leading-relaxed text-[#B4B4B4]">
+                          <Highlight text={session.excerpt} term={sessionQuery.trim()} />
+                        </span>
+                      )}
+                    </span>
                   </button>
                   <button
                     type="button"

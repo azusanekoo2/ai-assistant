@@ -45,7 +45,7 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
   const [chatMode, setChatMode] = useState('fast')
   const abortControllerRef = useRef(null)
   const history = useConversationHistory(initial, library, abortControllerRef, setSidebarOpen)
-  const { currentSession, input, setInput, messages, selectSession, older } = history
+  const { currentSession, input, setInput, messages, selectSession, older, newer, targetId } = history
   const currentSessionId = currentSession?.id ?? null
   const locked = history.state !== 'ready'
   const handleNewChat = () => history.newChat()
@@ -124,7 +124,7 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
     },
   })
 
-  const canRestore = (msg) => !input && !isStreaming && (msg.finishStatus || msg.trace?.finish_status) &&
+  const canRestore = (msg) => !targetId && !input && !isStreaming && (msg.finishStatus || msg.trace?.finish_status) &&
     messages.some((item) => item.role === 'user' && item.id === (msg.promptId ?? msg.trace?.parent_message_id))
 
   const restoreQuestion = (id) => {
@@ -160,7 +160,13 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
     <div className="flex h-dvh bg-[#212121] text-[#ECECEC]">
       {library.panel && (
         <Suspense fallback={null}>
-          <Library library={{ ...library, locked }} onApply={applyScope} backendInfo={backendInfo} />
+          <Library library={{
+            ...library, locked: locked || Boolean(targetId),
+            openConversation: isStreaming ? null : (item) => {
+              library.close()
+              selectSession(item, { target: item.last_message_id })
+            },
+          }} onApply={applyScope} backendInfo={backendInfo} />
         </Suspense>
       )}
       {library.removing && <RemoveDialog library={library} />}
@@ -185,7 +191,7 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
           onClose={() => setSidebarOpen(false)}
           onNewChat={handleNewChat}
           onSearchChange={setSessionQuery}
-          onSelectSession={selectSession}
+          onSelectSession={(item) => selectSession(item, { target: sessionQuery.trim() ? item.match_id : null })}
           onDeleteSession={handleDeleteSession}
           onLogout={handleLogout}
         />
@@ -223,7 +229,7 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
             <button
               type="button"
               onClick={handleRefresh}
-              className="rounded-lg bg-rose-500/15 px-2.5 py-1 text-xs font-medium text-rose-300 hover:bg-rose-500/25"
+              className="shrink-0 whitespace-nowrap rounded-lg bg-rose-500/15 px-2.5 py-1 text-xs font-medium text-rose-300 hover:bg-rose-500/25"
             >
               服务未连接，点击重试
             </button>
@@ -232,7 +238,7 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
             <button
               type="button"
               onClick={handleRefresh}
-              className="rounded-lg bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-300 hover:bg-amber-500/25"
+              className="shrink-0 whitespace-nowrap rounded-lg bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-300 hover:bg-amber-500/25"
             >
               未配置模型密钥
             </button>
@@ -256,7 +262,7 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
                   ) : history.state === 'missing' ? (
                     <>对话不存在或已删除<button type="button" className="underline" onClick={handleNewChat}>开始新对话</button></>
                   ) : (
-                    <>加载对话失败<button type="button" className="underline" onClick={() => selectSession(currentSession)}>重新加载对话</button></>
+                    <>加载对话失败<button type="button" className="underline" onClick={() => selectSession(currentSession, { target: targetId })}>重新加载对话</button></>
                   )}
                 </div>
               ) : messages.length === 0 ? (
@@ -283,6 +289,7 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
                 messages.map((msg) => (
                   <MessageItem
                     key={msg.id}
+                    located={msg.id === targetId}
                     msg={msg}
                     onReadSource={library.open}
                     onResolveApproval={approve}
@@ -290,9 +297,15 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
                   />
                 ))
               )}
+              {newer.cursor && (
+                <button type="button" onClick={history.loadNewer} disabled={newer.status === 'loading'}
+                  className="self-center rounded-full border border-[#424242] px-3.5 py-2 text-xs text-[#B4B4B4] hover:bg-[#2F2F2F] disabled:opacity-50">
+                  {newer.status === 'loading' ? '正在加载…' : newer.status === 'error' ? '加载失败，点击重试' : '加载后续消息'}
+                </button>
+              )}
             </div>
           </main>
-          {history.away && (
+          {history.away && !targetId && (
             <button type="button" title="回到最新消息" onClick={history.toBottom}
               className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full border border-[#515151] bg-[#2F2F2F] p-2 shadow hover:bg-[#383838]">
               <ArrowDown className="h-4 w-4" />
@@ -300,11 +313,20 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
           )}
         </div>
 
-        <Composer
-          editor={editor} input={input} setInput={setInput}
-          mode={chatMode} setMode={setChatMode} streaming={isStreaming} locked={locked}
-          onSend={handleSend} onStop={handleStop} library={library}
-        />
+        {targetId ? (
+          <footer className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-2 border-t border-[#383838] px-4 py-3 text-xs text-[#B4B4B4]">
+            <button type="button" disabled={locked} onClick={history.locateTarget}
+              className="rounded-full border border-[#4A4A4A] px-3 py-2 hover:bg-[#303030] disabled:opacity-50">定位到原消息</button>
+            <button type="button" onClick={() => selectSession(currentSession)}
+              className="rounded-full bg-[#ECECEC] px-3 py-2 font-medium text-[#171717] hover:bg-white">回到最新对话</button>
+          </footer>
+        ) : (
+          <Composer
+            editor={editor} input={input} setInput={setInput}
+            mode={chatMode} setMode={setChatMode} streaming={isStreaming} locked={locked}
+            onSend={handleSend} onStop={handleStop} library={library}
+          />
+        )}
       </div>
     </div>
   )

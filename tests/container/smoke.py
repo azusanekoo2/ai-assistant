@@ -175,6 +175,11 @@ def verify():
         api(chunks, token=other, expected=404)
         api("/api/documents/" + doc["id"], token=other, method="DELETE", expected=404)
         assert api("/api/documents/search?q=evidence", token=other)["documents"] == []
+        alternate = api("/api/documents/keyword", b"evidence", token=user, upload=True)
+        assert api("/api/documents/duplicates", token=user)["groups"] == [[alternate["id"], doc["id"]]]
+        assert api("/api/documents/duplicates", token=other)["groups"] == []
+        api("/api/documents/" + alternate["id"], token=user, method="DELETE")
+        assert api("/api/documents/duplicates", token=user)["groups"] == []
         upgraded = check_upgrade(user, other)
         session = check_chat(user, other, doc["id"])
         overview = {"message": "请概括", "document_ids": [upgraded], "document_focus": {"mode": "overview"}}
@@ -205,6 +210,11 @@ def verify():
         assert len(messages) == 2 and messages[0]["document_scope"][0]["id"] == doc_id
         assert messages[1]["sources"][0]["doc_id"] == doc_id
         assert messages[1]["trace"]["parent_message_id"] == messages[0]["id"]
+        links = api("/api/documents/" + doc_id + "/references", token=user)
+        assert links["total"] == links["questions"] == links["answers"] == 1
+        target = links["sessions"][0]["last_message_id"]
+        located = api(f"/api/sessions/{session}/messages?around_id={target}&limit=1", token=user)
+        assert located["messages"] == [messages[1]] and located["target_id"] == target
         copy = api("/api/documents", b"evidence", token=user, upload=True)
         assert copy["reused"] and copy["id"] == doc_id and EmbeddingServer.calls == 0
         assert EmbeddingServer.chats == 0

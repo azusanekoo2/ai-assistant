@@ -23,7 +23,7 @@ export default function useChatTurn({ history, library, streamRef, mode, onSessi
 
   const send = async (overrideText) => {
     const text = (overrideText ?? history.input).trim()
-    if (!text || streamRef.current || history.state !== 'ready' || library.missing) return
+    if (!text || streamRef.current || history.targetId || history.state !== 'ready' || library.missing) return
     const controller = new AbortController()
     streamRef.current = controller
     const stamp = Date.now()

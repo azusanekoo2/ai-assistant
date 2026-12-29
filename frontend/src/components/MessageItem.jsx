@@ -12,14 +12,15 @@ function formatTokenCount(num) {
 }
 
 /** 单条对话消息渲染（用户右对齐胶囊 / 助手 Trace + 审批卡片 + Markdown + 引用卡片 + Token 脚标） */
-export default function MessageItem({ msg, onResolveApproval, onReadSource, onRestore }) {
+export default function MessageItem({ msg, located, onResolveApproval, onReadSource, onRestore }) {
+  const location = located ? 'rounded-2xl bg-[#2B3036] p-3 ring-1 ring-inset ring-[#63768E]' : ''
   const finish = msg.finishStatus || msg.trace?.finish_status
   const promptId = msg.promptId ?? msg.trace?.parent_message_id
   const msgTokens = (msg.prompt_tokens || 0) + (msg.completion_tokens || 0)
 
   if (msg.role === 'user') {
     return (
-      <div data-history-message={msg.id} className="flex flex-col items-end gap-1.5">
+      <div data-history-message={msg.id} aria-current={located ? 'location' : undefined} className={`flex flex-col items-end gap-1.5 ${location}`}>
         {msg.document_scope?.length > 0 && (
           <span className="max-w-[80%] truncate pr-2 text-xs text-[#B4B4B4]" title={msg.document_scope.map((d) => d.filename).join('、')}>
             {scopeLabel(msg.document_scope)}
@@ -33,7 +34,7 @@ export default function MessageItem({ msg, onResolveApproval, onReadSource, onRe
   }
 
   return (
-    <div data-history-message={msg.id} className="min-w-0">
+    <div data-history-message={msg.id} aria-current={located ? 'location' : undefined} className={`min-w-0 ${location}`}>
       <TracePanel trace={msg.trace} streaming={msg.streaming} />
 
       <ApprovalCard key={msg.pendingApproval?.approval_id} approval={msg.pendingApproval} onResolve={onResolveApproval} />
