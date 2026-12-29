@@ -270,6 +270,7 @@ def main():
     with offline_server(args.full_wait) as (base, embed), sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=shutil.which("chromium"), headless=True)
         context = browser.new_context(viewport={"width": 1280, "height": 800})
+        context.grant_permissions(["clipboard-read", "clipboard-write"], origin=base)
         errors = []
         context.on("page", lambda page: page.on("pageerror", lambda err: errors.append(str(err))))
         context.set_default_timeout(7500)

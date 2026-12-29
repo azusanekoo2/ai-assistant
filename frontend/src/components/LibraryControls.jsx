@@ -37,7 +37,7 @@ export function Modal({ children, className, titleId, onClose }) {
         const rect = ref.current.getBoundingClientRect()
         if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) onClose()
       }}
-      className={`m-auto overflow-hidden border border-[#3A3A3A] bg-[#212121] p-0 text-[#ECECEC] shadow-2xl backdrop:bg-black/65 ${className}`}
+      className={`m-auto overflow-clip border border-[#3A3A3A] bg-[#212121] p-0 text-[#ECECEC] shadow-2xl backdrop:bg-black/65 ${className}`}
     >
       {children}
     </dialog>
@@ -50,7 +50,7 @@ export function RemoveDialog({ library }) {
   const close = () => { if (!busy) library.confirmRemoval(null) }
   return (
     <Modal className="w-[384px] max-w-[92vw] rounded-2xl" titleId="remove-document" onClose={close}>
-      <div className="space-y-4 p-6">
+      <div className="max-h-[85dvh] space-y-4 overflow-y-auto p-6">
         <h2 id="remove-document" className="text-[22px] font-semibold">删除文档？</h2>
         <p className="break-all text-sm leading-relaxed text-[#D4D4D4]">
           将删除「{doc.filename}」及其全部索引。历史对话中引用的片段会保留。

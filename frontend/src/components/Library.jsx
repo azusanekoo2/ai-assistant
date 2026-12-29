@@ -194,7 +194,7 @@ export default function Library({ library, onApply, backendInfo }) {
             {activeId ? (
               <DocumentReader
                 key={`${activeId}-${anchor || 0}-${term}`} id={activeId} anchor={anchor}
-                term={term} library={library} onApply={onApply} backendInfo={backendInfo}
+                detail={detail} term={term} library={library} onApply={onApply} backendInfo={backendInfo}
               />
             ) : (
               <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm text-[#AFAFAF]">

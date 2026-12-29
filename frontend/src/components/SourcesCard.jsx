@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import CopyButton from './CopyButton'
 import {
   BookOpen,
   ChevronDown,
@@ -25,7 +26,7 @@ export default function SourcesCard({ sources, onRead }) {
     <div className="mb-3 rounded-xl border border-[#303030] bg-[#1B1B1B] text-xs">
       <button
         type="button"
-        onClick={() => setOpen((prev) => !prev)}
+        aria-expanded={open} onClick={() => setOpen((prev) => !prev)}
         className="flex w-full items-center justify-between px-3.5 py-2.5 text-left text-[#D4D4D4] transition-colors hover:text-white"
       >
         <span className="flex items-center gap-2 font-medium">
@@ -98,12 +99,15 @@ export default function SourcesCard({ sources, onRead }) {
                 <p className="line-clamp-4 whitespace-pre-wrap leading-relaxed text-[#B4B4B4]">
                   {src.content}
                 </p>
-                {src.doc_id && (
-                  <button type="button" onClick={() => onRead(src.doc_id, src.chunk_index)}
-                    className="mt-2 inline-flex items-center gap-1 text-[#D4D4D4] hover:text-white">
-                    查看上下文 <ChevronRight className="h-3.5 w-3.5" />
-                  </button>
-                )}
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                  {src.doc_id && (
+                    <button type="button" onClick={() => onRead(src.doc_id, src.chunk_index)}
+                      className="inline-flex items-center gap-1 text-[#D4D4D4] hover:text-white">
+                      查看上下文 <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                  {src.content && <CopyButton label="复制引用" text={`${src.filename}（片段 ${src.chunk_index}）\n${src.content}`} />}
+                </div>
               </div>
             )
           })}

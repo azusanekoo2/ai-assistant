@@ -5,6 +5,7 @@ from playwright.sync_api import expect
 
 
 def verify_library(tab, embed, capture):
+    tab.bring_to_front()
     title = "员工手册.md"
     renamed = "门店运营手册.md"
     instructions = "晚班交接前核对库存、收银记录和设备状态。\n\n"
@@ -33,6 +34,26 @@ def verify_library(tab, embed, capture):
     expect(dialog.get_by_title("下一页")).to_be_disabled()
     expect(dialog.locator("article mark").first).to_be_in_viewport()
     capture(tab, "library-match")
+    match = dialog.get_by_role("article").filter(has_text="AX-725")
+    selected = int(match.locator("span").first.inner_text().split()[-1])
+    match.get_by_role("button", name=f"复制片段 {selected}").click()
+    expect(match.get_by_text("已复制")).to_be_visible()
+    assert tab.evaluate("navigator.clipboard.readText()") == match.locator("p").inner_text()
+    jump = dialog.get_by_text("跳至片段", exact=True)
+    jump.click()
+    field = dialog.get_by_label("片段编号")
+    field.fill("0")
+    expect(dialog.get_by_title("前往片段")).to_be_disabled()
+    field.press("Escape")
+    expect(dialog).to_have_count(1)
+    jump.click()
+    field.fill("1")
+    field.press("Enter")
+    expect(dialog.get_by_text("片段 1", exact=True)).to_be_in_viewport()
+    jump.click()
+    field.fill(str(selected))
+    dialog.get_by_title("前往片段").click()
+    expect(match).to_be_in_viewport()
     dialog.get_by_title("上一页").click()
     expect(dialog.get_by_title("下一页")).to_be_enabled()
     dialog.get_by_title("下一页").click()
@@ -72,6 +93,12 @@ def verify_library(tab, embed, capture):
     expect(tab.locator("main")).not_to_contain_text("第二份同名资料")
     expect(tab.locator("main")).to_contain_text(renamed)
     capture(tab, "chat-sources")
+    tab.get_by_text("复制引用", exact=True).first.click()
+    expect(tab.get_by_text("已复制", exact=True).first).to_be_visible()
+    assert tab.evaluate("navigator.clipboard.readText()").startswith(renamed + "（片段 ")
+    tab.get_by_text("复制代码", exact=True).click()
+    expect(tab.get_by_text("已复制", exact=True).last).to_be_visible()
+    assert tab.evaluate("navigator.clipboard.readText()") == "print(42)"
     tab.get_by_text("查看上下文").first.click()
     expect(dialog.get_by_role("heading", name=renamed)).to_be_visible()
     expect(dialog.get_by_role("article").first).to_be_visible()
@@ -85,6 +112,20 @@ def verify_library(tab, embed, capture):
         tab.set_viewport_size({"width": width, "height": height})
         tab.get_by_title("查看或选择资料").click()
         expect(dialog.get_by_label("搜索文件名或正文", exact=True)).to_be_visible()
+        if width == 320:
+            search.fill("AX-725")
+            dialog.get_by_title(renamed, exact=True).filter(has_text="AX-725").click()
+            expect(dialog.locator("article mark").first).to_be_in_viewport()
+            jump.click()
+            field.fill("1")
+            expect(dialog.get_by_title("返回列表")).to_be_in_viewport()
+            expect(dialog.get_by_title("关闭资料库")).to_be_in_viewport()
+            assert dialog.evaluate("(d) => d.scrollTop") == 0
+            capture(tab, "jump-mobile")
+            field.press("Enter")
+            expect(dialog.get_by_text("片段 1", exact=True)).to_be_in_viewport()
+            dialog.get_by_title("返回列表").click()
+            search.fill("")
         dialog.get_by_role("button", name=re.compile("工作日历.txt")).first.click()
         expect(dialog.get_by_role("article").first).to_be_visible()
         expect(dialog.get_by_text("仅问这份")).to_be_in_viewport()

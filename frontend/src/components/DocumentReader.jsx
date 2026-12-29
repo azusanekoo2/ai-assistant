@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, ChevronLeft, ChevronRight, FileText, Loader2, MessageSquare, Pencil, Trash2, X } from 'lucide-react'
+import { Check, FileText, Loader2, MessageSquare, Pencil, Trash2, X } from 'lucide-react'
+import ChunkNavigation from './ChunkNavigation'
+import CopyButton from './CopyButton'
 import SemanticUpgrade from './SemanticUpgrade'
 import { readChunks } from '../api/documents'
 import { fileMeta, Highlight, iconButton, SearchField } from './LibraryControls'
@@ -57,7 +59,7 @@ function Filename({ doc, library }) {
   )
 }
 
-export default function DocumentReader({ id, anchor, term, library, onApply, backendInfo }) {
+export default function DocumentReader({ id, anchor, term, library, onApply, backendInfo, detail }) {
   const [query, setQuery] = useState('')
   const [focus, setFocus] = useState(anchor)
   const [page, setPage] = useState(anchor ? pageOf(anchor) : 1)
@@ -93,12 +95,19 @@ export default function DocumentReader({ id, anchor, term, library, onApply, bac
   }, [id, clean, page, retry, local?.index_mode])
 
   useEffect(() => {
-    if (!scroll.current || busy) return
-    scroll.current.scrollTop = 0
-    const match = (target.current || scroll.current).querySelector('mark')
-    if (match) match.scrollIntoView({ block: 'center' })
-    else if (focus && target.current) target.current.scrollIntoView({ block: 'start' })
-  }, [result, busy, focus])
+    if (!scroll.current?.clientHeight || busy) return
+    // scrollIntoView 会同时滚动外层 dialog，窄屏下返回按钮会消失。
+    const container = scroll.current
+    const match = (target.current || container).querySelector('mark')
+    const destination = match || target.current
+    if (!destination) {
+      container.scrollTop = 0
+      return
+    }
+    const { top, height } = destination.getBoundingClientRect()
+    const offset = match ? (container.clientHeight - height) / 2 : 0
+    container.scrollTop += top - container.getBoundingClientRect().top - offset
+  }, [result, busy, focus, detail])
 
   if (error) {
     return (
@@ -112,6 +121,10 @@ export default function DocumentReader({ id, anchor, term, library, onApply, bac
 
   const navigate = (value) => { setPage(value); setFocus(null) }
   const showContext = (index) => {
+    if (index === focus && target.current && !clean) {
+      const container = scroll.current
+      container.scrollTop += target.current.getBoundingClientRect().top - container.getBoundingClientRect().top
+    }
     setFocus(index)
     setQuery('')
     setPage(pageOf(index))
@@ -151,7 +164,10 @@ export default function DocumentReader({ id, anchor, term, library, onApply, bac
               >
                 <div className="mb-2 flex items-center justify-between text-xs text-[#B4B4B4]">
                   <span>片段 {chunk.chunk_index}</span>
-                  {clean && <button type="button" className="text-[#DCDCDC] hover:underline" onClick={() => showContext(chunk.chunk_index)}>查看上下文</button>}
+                  <div className="flex items-center gap-2">
+                    {clean && <button type="button" className="text-[#DCDCDC] hover:underline" onClick={() => showContext(chunk.chunk_index)}>查看上下文</button>}
+                    <CopyButton iconOnly label="复制片段" title={`复制片段 ${chunk.chunk_index}`} text={chunk.content} />
+                  </div>
                 </div>
                 <p className="text-[15px] leading-[1.75] whitespace-pre-wrap break-words text-[#ECECEC]">
                   <Highlight text={chunk.content} term={clean || term} />
@@ -162,16 +178,8 @@ export default function DocumentReader({ id, anchor, term, library, onApply, bac
         )}
       </div>
       {result && (
-        <div className="flex shrink-0 items-center justify-between gap-2 px-4 py-2 text-xs text-[#B4B4B4] md:px-6">
-          <span className="min-w-0 truncate" title={doc?.embedding_model}>{clean ? `匹配 ${result.total} 个片段` : '相邻片段可能包含重复文字'}</span>
-          {pages > 1 && (
-            <div className="flex shrink-0 items-center gap-1.5">
-              <button type="button" title="上一页" disabled={busy || page <= 1} onClick={() => navigate(page - 1)} className={iconButton}><ChevronLeft className="h-4 w-4" /></button>
-              <span className="tabular-nums">第 {page} / {pages} 页</span>
-              <button type="button" title="下一页" disabled={busy || page >= pages} onClick={() => navigate(page + 1)} className={iconButton}><ChevronRight className="h-4 w-4" /></button>
-            </div>
-          )}
-        </div>
+        <ChunkNavigation key={clean} page={page} pages={pages} busy={busy} total={result.total}
+          clean={clean} navigate={navigate} jump={showContext} />
       )}
     </div>
   )

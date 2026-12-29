@@ -1,9 +1,9 @@
-import { isValidElement, useState } from 'react'
+import { isValidElement } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
 import 'highlight.js/styles/github-dark.css'
-import { Check, Copy } from 'lucide-react'
+import CopyButton from './CopyButton'
 
 /** 递归提取 rehype-highlight 拆分后的代码纯文本，确保一键复制准确无乱码 */
 function extractPlainText(node) {
@@ -21,52 +21,17 @@ function extractPlainText(node) {
 
 /** ChatGPT 暗色风格代码块（#1B1E26 主体 + #252A34 顶栏，与 #212121 画布无缝融合） */
 function CodeBlock({ children }) {
-  const [copied, setCopied] = useState(false)
-
   const codeEl = Array.isArray(children) ? children[0] : children
   const className = isValidElement(codeEl) ? codeEl.props?.className || '' : ''
   const langMatch = /language-([a-zA-Z0-9_+-]+)/.exec(className)
   const language = langMatch ? langMatch[1] : 'code'
   const rawCode = extractPlainText(codeEl).replace(/\n$/, '')
 
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(rawCode)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1800)
-    } catch {
-      const area = document.createElement('textarea')
-      area.value = rawCode
-      document.body.appendChild(area)
-      area.select()
-      document.execCommand('copy')
-      document.body.removeChild(area)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1800)
-    }
-  }
-
   return (
     <div className="my-3.5 overflow-hidden rounded-xl border border-[#303642] bg-[#1B1E26] text-[#E6EDF3]">
       <div className="flex items-center justify-between border-b border-[#303642] bg-[#252A34] px-3.5 py-2 text-xs text-[#9CA7B8]">
         <span className="font-mono lowercase">{language}</span>
-        <button
-          type="button"
-          onClick={handleCopy}
-          className="flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs text-[#C9D1D9] transition-colors hover:bg-white/10 hover:text-white"
-        >
-          {copied ? (
-            <>
-              <Check className="h-3.5 w-3.5 text-emerald-400" />
-              <span className="text-emerald-400">已复制</span>
-            </>
-          ) : (
-            <>
-              <Copy className="h-3.5 w-3.5" />
-              <span>复制代码</span>
-            </>
-          )}
-        </button>
+        <CopyButton text={rawCode} label="复制代码" />
       </div>
       <pre className="overflow-x-auto p-4 text-sm leading-6">{children}</pre>
     </div>
