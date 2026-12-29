@@ -48,6 +48,10 @@ bash scripts/smoke_container.sh
 
 本轮在云端构建时仅在安装依赖的指令里通过 BuildKit secret 挂载环境所需的代理 CA。验证了运行层没有该挂载或用户配置。仓库 Dockerfile 仍适用于常规网络。GitHub Actions 对拉取请求执行本地验证。发布流程在登录镜像仓库前验证镜像，只有通过后才会发布同一镜像。当前改动仅在本地验证，未触发远端发布。
 
+## 部署脚本验证
+
+`python -m unittest tests.test_sqlite_snapshot tests.test_update_app -v` 以临时数据库和命令替身覆盖在线快照、独立恢复、轮换、本地与远端镜像选择、配置校验、残留 WAL、备份失败停止、启动等待和 Caddy 重启顺序。另用测试配置解析了本地及生产 Compose 的镜像与挂载路径。这些检查不涉及真实主机更新、证书签发或生产数据。操作步骤见[部署手册](deploy-gcp.md)。
+
 ## 可复现基准
 
 ```bash

@@ -1,117 +1,71 @@
-# Google Cloud (GCP) 公网 HTTPS 部署手册
+# Google Cloud 公网 HTTPS 部署与升级
 
-本手册带你使用 **Google One AI Pro 会员每月赠送的 10 美元 Google Cloud 信用额度**（叠加 GCP 永久免费层），把「个人 AI 知识助手」零成本部署到公网，并用 **Caddy + `sslip.io`** 自动拿到浏览器正规 HTTPS 绿锁（无需单独买域名）。
+生产编排使用预构建镜像。**本地分支尚未发布时，默认远端镜像可能缺少文档去重等新功能。** `deploy/docker-compose.prod.yml` 没有 `build` 项，在生产 Compose 命令中追加 `--build` 也不会把本地代码编入镜像。仓库根目录的 `docker-compose.yml` 才用于本地构建和开发。
 
----
+## 主机与网络
 
-## 第 1 步：领取 Google One AI Pro 的每月 10 美元额度
+- 在 Google Cloud 控制台确认实际结算账号、区域、外部 IP、磁盘、网络和计算费用，按需设置预算告警。免费额度和会员权益需在自己的结算页面核实。模型费用另外计算。
+- 可从 Ubuntu LTS 和有持久磁盘的 E2 实例起步。小内存主机建议在另一台同架构机器构建镜像。给 SQLite、快照、向量暂存和新旧镜像都留出空间。大文件会增加内存与磁盘占用。
+- 使用受控域名指向服务器，放通 80、443 给 Caddy 签发证书和提供 HTTPS。限制 SSH 来源，不向公网暴露应用端口 8000、数据库或 Docker 接口。临时测试可考虑 `公网IPv4.sslip.io`，需确认 DNS 解析、第三方服务可用性及证书签发限制。
+- 在服务器上安装 Python 3、Bash、Docker Engine 和支持 `up --wait` 的 Docker Compose v2。先检查 `docker compose version`、`df -h`、`free -h` 和 `swapon --show`。小内存实例可按主机规范添加交换空间。
 
-1. 用订阅了 **Google AI Pro** 的**个人主账号**登录 [Google Developer Program](https://developers.google.com/program)（或 [Google AI Studio](https://aistudio.google.com) 账单页），确认激活会员权益并领取每月的 **10 美元 Google Cloud 信用额度**。
-2. 前往 [Google Cloud 控制台](https://console.cloud.google.com/) → **结算（Billing）**，确保你的项目关联了已领取额度的结算账号。
-3. **强烈建议设预算告警**：在 **结算 → 预算和提醒** 中新建一条 `5 美元` 预算提醒，心里彻底有底。
+## 配置和升级前准备
 
----
-
-## 第 2 步：创建 `e2-micro` 云虚拟机
-
-进入 **Compute Engine → 虚拟机实例 → 创建实例**：
-
-| 配置项 | 推荐值 | 说明 |
-| :--- | :--- | :--- |
-| **名称** | `ai-assistant` | 任意英文小写名称 |
-| **区域（Region）** | **台湾 `asia-east1`** 或 **新加坡 `asia-southeast1`**（延迟最低，10 美元额度包圆）<br>或 **美西 `us-west1`**（命中 Always Free 永久免费层） | 均支持直连 DeepSeek + Google Gemini Embedding API |
-| **机型** | **E2 系列 → `e2-micro`**（2 共享核，1 GB 内存） | 运行本容器仅占 ~150 MB 内存 |
-| **启动磁盘** | **Ubuntu 24.04 LTS**，标准永久性磁盘 **30 GB** | 30 GB 在免费磁盘额度内，SQLite 持久化盘 |
-| **防火墙** | ✅ 勾选 **允许 HTTP 流量** 与 **允许 HTTPS 流量** | 开放 80 / 443 端口供 Caddy 签发证书与用户访问 |
-
-点击 **创建**，等待约 30 秒，记下分配给它的 **外部 IP**（例如 `34.80.12.34`）。
-
----
-
-## 第 3 步：SSH 登录服务器并初始化环境
-
-在 GCP 控制台点击实例右侧的 **SSH** 按钮直接打开网页终端，依次执行：
-
-### 3.1 开启 2 GB Swap（防止 1 GB 内存构建前端时内存不足）
-```bash
-sudo fallocate -l 2G /swapfile
-sudo chmod 600 /swapfile
-sudo mkswap /swapfile
-sudo swapon /swapfile
-echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
-free -h
-```
-
-### 3.2 安装 Docker 与 Docker Compose 插件
-```bash
-curl -fsSL https://get.docker.com | sudo sh
-sudo usermod -aG docker $USER
-newgrp docker
-docker --version && docker compose version
-```
-
----
-
-## 第 4 步：拉取代码并配置服务器 `.env`
+将对应版本的源码传到主机，进入仓库根目录。新装时从样例创建配置，**已有部署沿用原配置和 JWT 签名密钥**，下列命令不会覆盖已存在的文件。
 
 ```bash
-git clone <你的GitHub仓库地址> ~/ai-assistant
-cd ~/ai-assistant
-cp backend/.env.example backend/.env
+umask 077
+test -e backend/.env || cp backend/.env.example backend/.env
+chmod 600 backend/.env
+mkdir -p data
 ```
 
-生成一条 32 字节随机 `JWT_SECRET_KEY`，然后编辑 `backend/.env`：
-```bash
-python3 -c "import secrets; print(secrets.token_urlsafe(32))"
-nano backend/.env
-```
+在受信任终端编辑 `backend/.env`。新装可用 `python3 -c "import secrets; print(secrets.token_urlsafe(32))"` 生成独立的 `JWT_SECRET_KEY`。按需配置对话和向量服务。不要将配置、备份或数据卷提交到仓库或上传到镜像。Compose 强制使用主机的 `./data/chat.db`，原生开发库 `backend/chat.db` 不会自动迁入。
 
-在 `backend/.env` 中填入：
-- `DEEPSEEK_API_KEY`：你的真实 DeepSeek Key
-- `EMBEDDING_API_KEY`：你的真实 Gemini Key
-- `JWT_SECRET_KEY`：刚才生成的随机字符串
-- `JWT_EXPIRE_HOURS=168`
+升级前记录原镜像的精确版本和配置，在业务停止写入后保留一份独立的[已校验快照并演练恢复](backup.md)。确认数据卷路径正确。老的无账号资料会归第一个注册者，请在受控网络确认资料归属，完成首个账号初始化后再对外开放。保持单 Worker，网页审批依赖进程内事件。
 
-按 `Ctrl + O` 回车保存，`Ctrl + X` 退出。
+以下两种启动方式任选其一。将示例域名换成自己的地址，`SITE_ADDRESS` 不含协议或路径。需要提权运行 Docker 时，在调用脚本前使用 `export DEPLOY_WITH_SUDO=1`。本地检查和数据库备份仍由当前主机用户执行，该用户需能读取数据库及 WAL。
 
----
+## 使用尚未发布的本地版本
 
-## 第 5 步：一键启动并自动签发公网 HTTPS 证书
-
-假设你的服务器外部 IP 是 `34.80.12.34`，直接使用免费的 `sslip.io` 泛解析域名 `34.80.12.34.sslip.io`（它会自动把该域名指向你的 IP，Caddy 会全自动向 Let's Encrypt 申请正规 HTTPS 证书）：
+在可信、同架构且资源足够的构建机上，从目标提交的干净工作副本构建并运行[容器回归](verification.md)。源码 ZIP 没有 Git 元数据时，请把 `TAG` 替换为交接文件中对应的提交短号。
 
 ```bash
-cd ~/ai-assistant
-SITE_ADDRESS=34.80.12.34.sslip.io docker compose -f deploy/docker-compose.prod.yml up -d --build
+TAG=$(git rev-parse --short=12 HEAD)
+docker build -t "ai-assistant:$TAG" .
+bash scripts/smoke_container.sh "ai-assistant:$TAG"
+docker save -o "ai-assistant-$TAG.tar" "ai-assistant:$TAG"
+sha256sum "ai-assistant-$TAG.tar"
 ```
 
-查看启动日志（看到 Caddy 证书签发成功与 Uvicorn `Application startup complete` 即大功告成）：
+若构建机与服务器不同，通过受信任的通道传送镜像包并核对校验值，在目标机执行 `docker load -i "ai-assistant-$TAG.tar"`。在目标机设好相同的 `TAG`，提前准备好 `caddy:2-alpine`。有网络时可用 `docker pull caddy:2-alpine`。以下命令仅使用已有镜像。
+
 ```bash
-docker compose -f deploy/docker-compose.prod.yml logs -f
+export SITE_ADDRESS=assistant.example.com
+export APP_IMAGE="ai-assistant:${TAG:?请设置已验证的版本号}"
+bash deploy/update_app.sh --local
 ```
 
-现在打开手机或电脑浏览器，访问：
-> **`https://34.80.12.34.sslip.io`**
+## 使用已发布的远端版本
 
-注册第一个账号即可开始使用，发给朋友注册新账号，双方会话与知识库完全独立隔离！
+确认对应镜像确已发布，优先指定不可变的摘要或可追溯的提交标签。未指定 `APP_IMAGE` 会使用 `ghcr.io/azusanekoo2/ai-assistant:latest`。先核对该标签对应的版本。
 
----
+```bash
+export SITE_ADDRESS=assistant.example.com
+export APP_IMAGE=ghcr.io/azusanekoo2/ai-assistant:已发布的版本号
+bash deploy/update_app.sh
+```
 
-## 日常运维速查
+首次安装也可检查并使用 `bash deploy/server_setup.sh <公网IPv4>`。该脚本会修改主机交换空间和 fstab，按需从 Docker 官方地址安装 Docker，启动系统服务并使用 sslip.io 域名，最后调用远端镜像更新流程。已有 Docker 或使用本地镜像时直接调用更新脚本即可。
 
-- **拉取新代码并无损更新**（`./data/chat.db` 不会丢失）：
-  ```bash
-  cd ~/ai-assistant
-  git pull
-  SITE_ADDRESS=34.80.12.34.sslip.io docker compose -f deploy/docker-compose.prod.yml up -d --build
-  ```
-- **安全热备数据库（推荐 · 支持定时自动备份，保留最近 7 份）**：
-  ```bash
-  bash ~/ai-assistant/deploy/backup_db.sh
-  # 加入每天凌晨 03:30 自动热备（WAL 模式安全备份，不锁库）：
-  (crontab -l 2>/dev/null; echo "30 3 * * * bash $HOME/ai-assistant/deploy/backup_db.sh") | crontab -
-  ```
-- **停止服务**：
-  ```bash
-  docker compose -f deploy/docker-compose.prod.yml down
-  ```
+## 核对与回退
+
+更新脚本先校验配置、确认两份镜像。发现已有数据库时，先执行 `deploy/backup_db.sh`。更新后等待 Compose 就绪，随后重启 Caddy。脚本遇错退出，不会清理其他项目的镜像。外部 DNS、证书、旧镜像是否提供健康检查以及更新后业务是否正常都需要额外核对。
+
+```bash
+docker compose -f deploy/docker-compose.prod.yml ps
+docker compose -f deploy/docker-compose.prod.yml logs --tail=80 app caddy
+curl -fsS "https://$SITE_ADDRESS/api/health"
+```
+
+再核对账号登录、旧会话、原始资料、重名或改名重传、引用和资料隔离。出现异常时先暂停写入，保留故障现场和原数据目录，参考[恢复说明](backup.md)切换到匹配的旧镜像与已验证的数据库副本。脚本不会自动回滚数据库。停止服务可在保留上述环境变量的同一终端执行 `docker compose -f deploy/docker-compose.prod.yml down`。
