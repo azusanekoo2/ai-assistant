@@ -1,10 +1,12 @@
-"""Git 提交前文件大小钩子：拦截超过 20 KB（约 5,000 token）的源码文件，防止上下文膨胀。"""
+"""Git 索引大小检查。默认只查待提交变更，CI 用 --all 覆盖整个跟踪树。"""
 
+import argparse
+import os
 from pathlib import Path
 import subprocess
 import sys
 
-MAX_BYTES = 20 * 1024  # 20 KB ≈ 5,000 tokens
+MAX_BYTES = 20 * 1024
 SKIP_NAMES = {"package-lock.json", "yarn.lock", "pnpm-lock.yaml"}
 SKIP_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".pdf", ".woff2"}
 SKIP_PREFIXES = ("frontend/dist/", "evals/dataset.json")
@@ -12,45 +14,51 @@ SKIP_PREFIXES = ("frontend/dist/", "evals/dataset.json")
 
 def should_skip(rel_path: str) -> bool:
     p = Path(rel_path)
-    if p.name in SKIP_NAMES:
-        return True
-    if p.suffix.lower() in SKIP_SUFFIXES:
-        return True
-    return any(rel_path.startswith(prefix) for prefix in SKIP_PREFIXES)
+    return (p.name in SKIP_NAMES or p.suffix.lower() in SKIP_SUFFIXES
+            or rel_path.startswith(SKIP_PREFIXES))
+
+
+def check(*, all_files: bool) -> list[tuple[str, int]]:
+    root = os.fsdecode(subprocess.check_output(["git", "rev-parse", "--show-toplevel"]).rstrip(b"\n"))
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=root)
+
+    changed = None
+    if not all_files:
+        changed = set(git("diff", "--cached", "--name-only", "-z", "--diff-filter=ACMRT").split(b"\0"))
+    items = []
+    for entry in git("ls-files", "--stage", "-z").split(b"\0"):
+        if not entry:
+            continue
+        metadata, path = entry.split(b"\t", 1)
+        mode, oid, stage = metadata.split()
+        if mode == b"160000" or stage != b"0" or (changed is not None and path not in changed):
+            continue
+        name = os.fsdecode(path)
+        if not should_skip(name):
+            items.append((name, oid))
+
+    # 查实际将要提交的 blob，未暂存的同名文件不会干扰判断。
+    if not items:
+        return []
+    sizes = subprocess.check_output(
+        ["git", "cat-file", "--batch-check=%(objectsize)"], cwd=root,
+        input=b"".join(oid + b"\n" for _, oid in items),
+    ).splitlines()
+    return [(name, int(size)) for (name, _), size in zip(items, sizes, strict=True)
+            if int(size) > MAX_BYTES]
 
 
 def main() -> int:
-    root = Path(
-        subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-    )
-
-    staged = subprocess.run(
-        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACM"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.splitlines()
-
-    oversized: list[tuple[str, int]] = []
-    for rel in staged:
-        if should_skip(rel):
-            continue
-        full = root / rel
-        if full.is_file():
-            size = full.stat().st_size
-            if size > MAX_BYTES:
-                oversized.append((rel, size))
-
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--all", action="store_true", help="检查所有 Git 已跟踪的源文件")
+    args = parser.parse_args()
+    oversized = check(all_files=args.all)
     if oversized:
-        print("[pre-commit 拦截] 以下待提交源码文件超过 20 KB（约 5,000 token），请按功能拆分后再提交：")
+        print("以下源码文件超过 20 KiB，请按职责拆分后再提交。")
         for rel, size in oversized:
-            print(f"  - {rel}: {size / 1024:.1f} KB（上限 20.0 KB）")
+            print(f"  {rel}  {size / 1024:.1f} KiB")
         return 1
     return 0
 

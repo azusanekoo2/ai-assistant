@@ -20,3 +20,13 @@ frontend/dist/
 _run_*.py
 docs/
 README.md
+**/.env
+**/.env.*
+**/*.local
+**/*.db*
+**/*.sqlite*
+**/*.py[cod]
+**/data/
+**/backups/
+evals/results_latest.json
+frontend/tests/

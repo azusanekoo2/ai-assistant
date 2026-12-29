@@ -27,7 +27,7 @@ jobs:
         run: pip install --no-cache-dir -r backend/requirements.txt
 
       - name: Check staged/source file size budget
-        run: python scripts/check_file_size.py
+        run: python scripts/check_file_size.py --all
 
       - name: Run backend unit & security tests
         run: python -m unittest discover -s tests -v
@@ -42,6 +42,12 @@ jobs:
       - name: Test and build frontend bundle
         working-directory: frontend
         run: npm ci && npm test && npm run build
+
+      - name: Test Chromium upload, account switching and library
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+          python tests/browser/run.py --full-wait
 
   docker:
     needs: test
