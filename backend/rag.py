@@ -7,6 +7,7 @@
 4. hybrid_search：向量余弦相似度 + 关键词匹配 + RRF 倒数排名融合
 """
 
+import asyncio
 import io
 import os
 import re
@@ -17,6 +18,7 @@ from openai import AsyncOpenAI
 from pypdf import PdfReader
 
 import db
+import upload_index
 
 ALLOWED_EXTENSIONS = {".txt", ".md", ".pdf"}
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 单文件上限 10 MB
@@ -183,25 +185,87 @@ async def embed_texts(texts: list[str]) -> tuple[list[list[float]], str]:
     return all_vectors, model
 
 
+class UploadBusy(Exception):
+    """相同内容仍在后台处理中。"""
+
+
+WAIT_SECONDS = 15
+
+
+def _prepare_upload(user_id, filename, raw_bytes):
+    chunks = split_text(extract_text(filename, raw_bytes))
+    _, endpoint, model = get_embedding_config()
+    return chunks, upload_index.Upload.prepare(user_id, chunks, endpoint, model)
+
+
+def _transaction(db_path, operation):
+    with db.get_conn(db_path) as conn:
+        return operation(conn)
+
+
+async def _claim_upload(upload, db_path):
+    # 取消协程不会停止工作线程，必须等认领事务结束再尝试释放。
+    claim = asyncio.create_task(asyncio.to_thread(_transaction, db_path, upload.claim))
+    try:
+        return await asyncio.shield(claim)
+    except asyncio.CancelledError:
+        await asyncio.gather(claim, return_exceptions=True)
+        raise
+
+
+async def _embed_with_renewal(chunks, upload, db_path):
+    task = asyncio.create_task(embed_texts(chunks))
+    try:
+        while True:
+            done, _ = await asyncio.wait({task}, timeout=upload_index.LEASE_SECONDS / 3)
+            if done:
+                return task.result()
+            if not await asyncio.to_thread(_transaction, db_path, upload.renew):
+                raise UploadBusy("任务已被接管，请稍后刷新文档列表")
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
 async def ingest_document(
     user_id: str,
     filename: str,
     raw_bytes: bytes,
     db_path: Path | None = None,
 ) -> dict:
-    """文档入库总流程：解析文字 → 智能切块 → 向量化 → 按 user_id 原子存入 SQLite。"""
-    text = extract_text(filename, raw_bytes)
-    chunks = split_text(text)
-    embeddings, model = await embed_texts(chunks)
-    return db.create_document_with_chunks(
-        user_id=user_id,
-        filename=filename,
-        file_size=len(raw_bytes),
-        embedding_model=model,
-        chunks=chunks,
-        embeddings=embeddings,
-        db_path=db_path,
-    )
+    """同一账户内按实际切片和模型配置去重，保留首份文档名及引用。"""
+    chunks, upload = await asyncio.to_thread(_prepare_upload, user_id, filename, raw_bytes)
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + WAIT_SECONDS
+    delay = 0.1
+    try:
+        while True:
+            try:
+                existing = await _claim_upload(upload, db_path)
+                if existing:
+                    return existing
+                break
+            except upload_index.Pending:
+                if loop.time() >= deadline:
+                    raise UploadBusy("相同文档正在处理，请稍后刷新文档列表") from None
+                await asyncio.sleep(min(delay, max(0, deadline - loop.time())))
+                delay = min(delay * 2, 1.0)
+
+        embeddings, model = await _embed_with_renewal(chunks, upload, db_path)
+        doc = await asyncio.to_thread(
+            db.create_document_with_chunks,
+            user_id=user_id, filename=filename, file_size=len(raw_bytes),
+            embedding_model=model, chunks=chunks, embeddings=embeddings,
+            db_path=db_path, upload=upload,
+        )
+        return {**doc, "reused": False}
+    except UploadBusy:
+        raise
+    except (Exception, asyncio.CancelledError):
+        # 任务取消或 API 失败也允许下一次重试。只能释放本次认领的记录。
+        await asyncio.to_thread(_transaction, db_path, upload.release)
+        raise
 
 
 # ==================== 第 4 步：混合检索（向量余弦相似度 + 关键词 + RRF） ====================

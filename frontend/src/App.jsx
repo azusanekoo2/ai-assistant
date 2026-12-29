@@ -1,3 +1,4 @@
+import useDocuments from './useDocuments'
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowUp,
@@ -9,7 +10,6 @@ import {
 import {
   checkBackendHealth,
   clearStoredToken,
-  deleteDocument,
   deleteSession,
   fetchCurrentUser,
   fetchDocuments,
@@ -20,7 +20,6 @@ import {
   setUnauthorizedHandler,
   streamChat,
   submitApprovalDecision,
-  uploadDocument,
 } from './api/chat'
 import AuthPage from './components/AuthPage'
 import MessageItem from './components/MessageItem'
@@ -48,9 +47,8 @@ export default function App() {
   const [sessionQuery, setSessionQuery] = useState('')
   const [isSearchingSessions, setIsSearchingSessions] = useState(false)
   const [currentSessionId, setCurrentSessionId] = useState(null)
-  const [documents, setDocuments] = useState([])
-  const [isUploading, setIsUploading] = useState(false)
-  const [uploadError, setUploadError] = useState('')
+  const { documents, setDocuments, isUploading, uploadNotice, resetDocuments,
+    handleFileChange, handleDeleteDoc } = useDocuments()
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
   )
@@ -72,13 +70,12 @@ export default function App() {
 
   const resetWorkspaceState = () => {
     abortControllerRef.current?.abort()
+    resetDocuments()
     setSessions([])
     setSessionQuery('')
     setCurrentSessionId(null)
-    setDocuments([])
     setMessages([])
     setInput('')
-    setUploadError('')
     setUsage(EMPTY_USAGE)
     setIsStreaming(false)
   }
@@ -291,32 +288,6 @@ export default function App() {
     }
   }
 
-  const handleFileChange = async (e) => {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file) return
-
-    setUploadError('')
-    setIsUploading(true)
-    try {
-      const newDoc = await uploadDocument(file)
-      setDocuments((prev) => [newDoc, ...prev])
-    } catch (err) {
-      setUploadError(err.message)
-    } finally {
-      setIsUploading(false)
-    }
-  }
-
-  const handleDeleteDoc = async (docId) => {
-    try {
-      await deleteDocument(docId)
-      setDocuments((prev) => prev.filter((d) => d.id !== docId))
-    } catch (err) {
-      setUploadError(err.message)
-    }
-  }
-
   const handleResolveApproval = async (approvalId, approved) => {
     try {
       await submitApprovalDecision(approvalId, approved)
@@ -526,7 +497,7 @@ export default function App() {
           isSearchingSessions={isSearchingSessions}
           documents={documents}
           isUploading={isUploading}
-          uploadError={uploadError}
+          uploadNotice={uploadNotice}
           backendInfo={backendInfo}
           fileInputRef={fileInputRef}
           onClose={() => setSidebarOpen(false)}

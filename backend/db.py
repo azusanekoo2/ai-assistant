@@ -1,4 +1,4 @@
-"""SQLite 数据库封装层（5 张表：users、sessions、messages、documents、doc_chunks）。"""
+"""SQLite 数据库封装层。"""
 
 from contextlib import contextmanager
 import json
@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Iterator
 
 import numpy as np
+
+import upload_index
 
 # 默认本地数据库文件路径：backend/chat.db（容器部署时可通过 DB_PATH 环境变量指向数据卷）
 DEFAULT_DB_PATH = Path(__file__).resolve().parent / "chat.db"
@@ -120,6 +122,8 @@ def init_db(db_path: Path | None = None) -> None:
                 ON doc_chunks(doc_id);
             """
         )
+
+        conn.execute(upload_index.SCHEMA)
 
         # 平滑迁移：为阶段 2/3 老库补齐新列，确保历史数据零丢失
         session_cols = _table_columns(conn, "sessions")
@@ -501,6 +505,8 @@ def create_document_with_chunks(
     chunks: list[str],
     embeddings: list[list[float]],
     db_path: Path | None = None,
+    *,
+    upload: upload_index.Upload | None = None,
 ) -> dict:
     """在同一事务中原子写入指定用户的文档元信息与全部切片向量（失败自动回滚）。"""
     if not chunks or len(chunks) != len(embeddings):
@@ -537,6 +543,8 @@ def create_document_with_chunks(
             """,
             chunk_rows,
         )
+        if upload:
+            upload.publish(conn, doc_id)
 
     return {
         "id": doc_id,

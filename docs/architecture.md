@@ -49,6 +49,8 @@ erDiagram
     users ||--o{ sessions : "拥有"
     users ||--o{ documents : "拥有"
     sessions ||--o{ messages : "包含(级联删除)"
+    users ||--o{ document_uploads : "按账户认领上传任务"
+    documents o|--o| document_uploads : "完成后关联"
     documents ||--o{ doc_chunks : "切片(级联删除)"
 
     users {
@@ -102,3 +104,17 @@ erDiagram
 | **静态托管安全** | `Path.resolve()` + `is_relative_to(STATIC_DIR)` | 阻断 `../../.env` 路径穿越读取敏感文件 |
 | **并发与持久化** | SQLite `WAL` 模式 + `busy_timeout = 5000` + Docker Volume | 多用户并发读写不撞锁，升级重建容器不丢数据 |
 | **流式体验** | FastAPI `X-Accel-Buffering: no` + Caddy `flush_interval -1` | 禁用反向代理缓冲，保证公网 HTTPS 下打字机实时吐字 |
+
+
+## 4. 上传任务的并发控制
+
+`rag.ingest_document` 在线程池中解析文件和切片。服务端将向量端点、模型名和有序切片编码成 JSON 并计算 SHA-256。登录用户 ID 与该指纹组成 `document_uploads` 的联合主键。索引只对同一个 SQLite 数据库的连接生效。
+
+1. 首次请求通过一条条件写入认领任务，提交事务后再调用向量服务。其他内容可同时向量化。
+2. 同一用户的重复请求先读索引，若任务仍在运行则异步退避等待。命中已完成任务时，同时核对文档归属和索引归属。
+3. 运行中的任务每 40 秒续约一次，租约为 120 秒。失败或取消时按任务所有者释放。进程异常退出后，重复请求可在过期后接管。
+4. 文档、切片和完成状态在同一事务提交。旧任务失去所有权后无法覆盖新结果。删除文档时索引由外键级联清理。
+
+崩溃发生在外部服务已计费、数据库尚未提交之间时，重试仍可能重复计费。此机制只协调上传，网页 MCP 审批仍使用进程内事件，部署继续采用单 Worker。
+
+离线测试可运行 `python -m unittest tests.test_upload_index -v`。

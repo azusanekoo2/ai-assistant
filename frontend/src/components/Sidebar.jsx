@@ -25,7 +25,7 @@ export default function Sidebar({
   isSearchingSessions,
   documents,
   isUploading,
-  uploadError,
+  uploadNotice,
   backendInfo,
   fileInputRef,
   onClose,
@@ -168,9 +168,14 @@ export default function Sidebar({
           </p>
         )}
 
-        {uploadError && (
+        {uploadNotice?.name && (
+          <p role="status" className="mb-2 break-all rounded-lg bg-[#242424] px-2.5 py-2 text-xs text-[#D4D4D4]">
+            内容已存在，已复用「{uploadNotice.name}」的索引。
+          </p>
+        )}
+        {uploadNotice?.error && (
           <p className="mb-2 rounded-lg bg-rose-500/10 px-2.5 py-2 text-xs text-rose-300">
-            {uploadError}
+            {uploadNotice.error}
           </p>
         )}
 

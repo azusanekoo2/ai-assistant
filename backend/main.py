@@ -230,13 +230,15 @@ async def upload_document(
     current_user: dict = Depends(auth.get_current_user),
 ):
     filename = file.filename or "untitled.txt"
-    raw_bytes = await file.read()
+    raw_bytes = await file.read(rag.MAX_FILE_SIZE + 1)
     try:
         return await rag.ingest_document(
             user_id=current_user["id"],
             filename=filename,
             raw_bytes=raw_bytes,
         )
+    except rag.UploadBusy as exc:
+        raise HTTPException(status_code=409, detail=str(exc), headers={"Retry-After": "5"})
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
