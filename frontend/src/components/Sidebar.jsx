@@ -1,5 +1,5 @@
+import DocumentSection from './DocumentSection'
 import {
-  FileText,
   Loader2,
   LogOut,
   MessageSquare,
@@ -7,7 +7,6 @@ import {
   Search,
   SquarePen,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react'
 
@@ -23,18 +22,13 @@ export default function Sidebar({
   currentSessionId,
   sessionQuery,
   isSearchingSessions,
-  documents,
-  isUploading,
-  uploadNotice,
   backendInfo,
-  fileInputRef,
+  library,
   onClose,
   onNewChat,
   onSearchChange,
   onSelectSession,
   onDeleteSession,
-  onFileChange,
-  onDeleteDoc,
   onLogout,
 }) {
   return (
@@ -43,19 +37,19 @@ export default function Sidebar({
       <div className="flex h-13 items-center justify-between px-3">
         <button
           type="button"
-          onClick={onClose}
-          title="收起侧边栏"
-          className="rounded-lg p-2 text-[#B4B4B4] transition-colors hover:bg-[#2F2F2F] hover:text-white"
-        >
-          <PanelLeftClose className="h-4.5 w-4.5" />
-        </button>
-        <button
-          type="button"
           onClick={onNewChat}
           title="新对话"
           className="rounded-lg p-2 text-[#B4B4B4] transition-colors hover:bg-[#2F2F2F] hover:text-white"
         >
           <SquarePen className="h-4.5 w-4.5" />
+        </button>
+        <button
+          type="button"
+          onClick={onClose}
+          title="收起侧边栏"
+          className="rounded-lg p-2 text-[#B4B4B4] transition-colors hover:bg-[#2F2F2F] hover:text-white"
+        >
+          <PanelLeftClose className="h-4.5 w-4.5" />
         </button>
       </div>
 
@@ -128,87 +122,7 @@ export default function Sidebar({
         )}
       </div>
 
-      {/* 文档资料区 */}
-      <div className="flex max-h-[34%] flex-col border-t border-[#262626] px-3 py-3">
-        <div className="mb-2 flex items-center justify-between">
-          <span className="text-xs font-medium text-[#8E8E8E]">
-            文档资料（{documents.length}）
-          </span>
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".txt,.md,.pdf"
-            onChange={onFileChange}
-            className="hidden"
-          />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isUploading}
-            className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-[#DCDCDC] transition-colors hover:bg-[#2F2F2F] hover:text-white disabled:opacity-50"
-          >
-            {isUploading ? (
-              <>
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                <span>处理中</span>
-              </>
-            ) : (
-              <>
-                <Upload className="h-3.5 w-3.5" />
-                <span>上传</span>
-              </>
-            )}
-          </button>
-        </div>
-
-        {backendInfo.status === 'ok' && !backendInfo.embeddingConfigured && (
-          <p className="mb-2 rounded-lg bg-amber-500/10 px-2.5 py-2 text-xs text-amber-300">
-            未配置向量模型密钥，暂无法上传文档。
-          </p>
-        )}
-
-        {uploadNotice?.name && (
-          <p role="status" className="mb-2 break-all rounded-lg bg-[#242424] px-2.5 py-2 text-xs text-[#D4D4D4]">
-            内容已存在，已复用「{uploadNotice.name}」的索引。
-          </p>
-        )}
-        {uploadNotice?.error && (
-          <p className="mb-2 rounded-lg bg-rose-500/10 px-2.5 py-2 text-xs text-rose-300">
-            {uploadNotice.error}
-          </p>
-        )}
-
-        <div className="flex-1 overflow-y-auto">
-          {documents.length === 0 ? (
-            <p className="py-1 text-xs leading-relaxed text-[#7A7A7A]">
-              支持 .md / .txt / .pdf，上传后提问会自动检索。
-            </p>
-          ) : (
-            <div className="space-y-0.5">
-              {documents.map((doc) => (
-                <div
-                  key={doc.id}
-                  className="group flex items-center justify-between rounded-lg px-2 py-1.5 text-xs text-[#D4D4D4] hover:bg-[#242424]"
-                >
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <FileText className="h-3.5 w-3.5 shrink-0 text-[#8E8E8E]" />
-                    <span className="truncate">{doc.filename}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteDoc(doc.id)}
-                    title="删除文档"
-                    className="ml-1 shrink-0 rounded p-0.5 text-[#8E8E8E] opacity-0 transition-opacity hover:text-rose-400 group-hover:opacity-100"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
+      <DocumentSection library={library} backendInfo={backendInfo} />
 
       {/* 底部账号与用量栏 */}
       <div className="border-t border-[#262626] px-3 py-3">

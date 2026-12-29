@@ -1,0 +1,81 @@
+import { useRef } from 'react'
+import { FileText, Loader2, RefreshCw, Trash2, Upload, X } from 'lucide-react'
+
+const iconButton = 'shrink-0 rounded-md p-1.5 text-[#B4B4B4] hover:bg-[#383838] hover:text-white disabled:opacity-50'
+const jobText = {
+  uploading: '正在上传和处理',
+  waiting: '相同文档正在处理，将自动更新',
+  queued: '等待上传',
+}
+
+function UploadItem({ job, queue }) {
+  const busy = ['uploading', 'waiting'].includes(job.state)
+  const error = job.state === 'error'
+  return (
+    <div className={`mb-1.5 rounded-xl px-2.5 py-2 text-xs ${error ? 'bg-rose-500/10 text-rose-200' : 'bg-[#272727] text-[#D4D4D4]'}`}>
+      <div className="flex items-start justify-between gap-1">
+        <div role={error ? 'alert' : 'status'} className="min-w-0 leading-relaxed">
+          <p className="truncate font-medium text-[#ECECEC]" title={job.name}>{job.name}</p>
+          <p className="line-clamp-3 break-all" title={job.message}>{jobText[job.state] || job.message}</p>
+        </div>
+        {busy ? <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin" /> : (
+          <button type="button" onClick={() => queue.dismiss(job.id)} title={job.state === 'queued' ? '取消排队' : '关闭提示'} className="rounded p-0.5 hover:bg-white/10">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+      {busy && <button type="button" className="mt-1 underline underline-offset-2" onClick={() => queue.pause(job.id)}>停止等待</button>}
+      {error && job.canRetry && (
+        <button type="button" className="mt-1 underline underline-offset-2" onClick={() => queue.retry(job.id)}>
+          {job.resumable ? '继续查询' : '重新上传'}
+        </button>
+      )}
+    </div>
+  )
+}
+
+export default function DocumentSection({ library, backendInfo }) {
+  const input = useRef(null)
+  const { documents, jobs, queue, remove, refresh, refreshing, error } = library
+  return (
+    <section className="flex max-h-[40%] min-h-0 flex-col border-t border-[#2E2E2E] px-3 py-3">
+      <div className="mb-1.5 flex items-center justify-between">
+        <span className="text-xs font-medium text-[#AFAFAF]">文档资料（{documents.length}）</span>
+        <input
+          ref={input} type="file" multiple accept=".txt,.md,.pdf" className="hidden"
+          onChange={(e) => {
+            queue.add(Array.from(e.target.files || []))
+            e.target.value = ''
+          }}
+        />
+        <div className="flex items-center gap-0.5">
+          <button type="button" title="刷新文档列表" disabled={refreshing} onClick={refresh} className={iconButton}>
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+          </button>
+          <button type="button" onClick={() => input.current?.click()} className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-[#ECECEC] hover:bg-[#383838]">
+            <Upload className="h-3.5 w-3.5" />上传
+          </button>
+        </div>
+      </div>
+      <div className="min-h-0 overflow-y-auto">
+        {backendInfo.status === 'ok' && !backendInfo.embeddingConfigured && (
+          <p className="mb-2 rounded-lg bg-amber-500/10 px-2.5 py-2 text-xs text-amber-300">未配置向量模型密钥，暂无法上传文档。</p>
+        )}
+        {error && <p role="alert" className="mb-1.5 text-xs text-rose-300">{error}</p>}
+        {jobs.filter((job) => job.state !== 'done').map((job) => <UploadItem key={job.id} job={job} queue={queue} />)}
+        {!documents.length && !jobs.length && (
+          <p className="py-1 text-xs leading-relaxed text-[#9B9B9B]">可多选 .md / .txt / .pdf，单个文件不超过 10 MB。</p>
+        )}
+        {documents.map((doc) => (
+          <div key={doc.id} className="group flex items-center gap-1.5 rounded-lg py-0.5 pl-1.5 text-xs text-[#D4D4D4] hover:bg-[#242424]">
+            <FileText className="h-3.5 w-3.5 shrink-0 text-[#9B9B9B]" />
+            <span className="min-w-0 flex-1 truncate" title={doc.filename}>{doc.filename}</span>
+            <button type="button" onClick={() => remove(doc.id)} title="删除文档" className={`${iconButton} hover:text-rose-300 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100`}>
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}

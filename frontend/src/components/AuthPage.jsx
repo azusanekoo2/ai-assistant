@@ -1,15 +1,21 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { loginUser, registerUser } from '../api/chat'
 
 /** 暗色 ChatGPT 风格登录与注册页（不受浏览器明暗模式影响） */
-export default function AuthPage({ backendStatus, initialNotice, onAuthSuccess }) {
+export default function AuthPage({ backendStatus, initialNotice, onRetry, onAuthSuccess }) {
   const [mode, setMode] = useState('login')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState(initialNotice || '')
+
+  const active = useRef(true)
+  useEffect(() => {
+    active.current = true
+    return () => { active.current = false }
+  }, [])
 
   const switchMode = (nextMode) => {
     setMode(nextMode)
@@ -36,7 +42,7 @@ export default function AuthPage({ backendStatus, initialNotice, onAuthSuccess }
         mode === 'register'
           ? await registerUser(cleanUser, password)
           : await loginUser(cleanUser, password)
-      onAuthSuccess(data)
+      if (active.current) onAuthSuccess(data)
     } catch (err) {
       setError(err.message || '操作失败，请重试')
     } finally {
@@ -92,6 +98,7 @@ export default function AuthPage({ backendStatus, initialNotice, onAuthSuccess }
         {error && (
           <div className="mb-4 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
             {error}
+            {onRetry && <button className="ml-2 underline" type="button" onClick={onRetry}>重试</button>}
           </div>
         )}
 

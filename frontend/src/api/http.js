@@ -1,0 +1,79 @@
+/** 同一登录周期内的请求共用取消信号，旧响应不能清掉新账号的登录状态。 */
+export const API_BASE = import.meta.env?.VITE_API_BASE || ''
+export const TOKEN_STORAGE_KEY = 'ai_assistant_token'
+
+let identity = null
+let unauthorizedCallback = null
+
+export function setUnauthorizedHandler(handler) {
+  unauthorizedCallback = handler
+}
+
+export function getStoredToken() {
+  return localStorage.getItem(TOKEN_STORAGE_KEY) || ''
+}
+
+export function bindIdentity(token) {
+  identity?.controller.abort()
+  identity = { token, controller: new AbortController() }
+  return identity.controller.signal
+}
+
+export function setStoredToken(token) {
+  if (token) localStorage.setItem(TOKEN_STORAGE_KEY, token)
+  else localStorage.removeItem(TOKEN_STORAGE_KEY)
+  return bindIdentity(token)
+}
+
+export class ApiError extends Error {
+  constructor(message, status, data, retryAfter) {
+    super(message)
+    this.status = status
+    this.retryAfter = retryAfter
+    if (status === 409 && data?.status === 'pending' && /^[a-f0-9]{32}$/.test(data.upload_id)) {
+      this.uploadId = data.upload_id
+    }
+  }
+}
+
+async function request(path, fallback, options, session) {
+  const headers = new Headers(options.headers)
+  let { signal } = options
+  if (session) {
+    if (session.token !== getStoredToken()) {
+      // 其他标签页已换号，storage 事件尚在队列中。
+      throw new DOMException('账号已切换', 'AbortError')
+    }
+    headers.set('Authorization', `Bearer ${session.token}`)
+    const lifetime = session.controller.signal
+    signal = signal ? AbortSignal.any([signal, lifetime]) : lifetime
+  }
+  const response = await fetch(`${API_BASE}${path}`, { ...options, headers, signal })
+  signal?.throwIfAborted()
+  if (response.ok) return response
+
+  const data = await response.json().catch(() => null)
+  signal?.throwIfAborted()
+  const message = typeof data?.detail === 'string'
+    ? data.detail : `${fallback}（状态码 ${response.status}）`
+  if (response.status === 401 && session && session === identity && session.token === getStoredToken()) {
+    setStoredToken('')
+    unauthorizedCallback?.(message)
+  }
+  throw new ApiError(message, response.status, data, response.headers.get('Retry-After'))
+}
+
+export function authFetch(path, fallback, options = {}) {
+  if (!identity?.token) throw new DOMException('请先登录', 'AbortError')
+  return request(path, fallback, options, identity)
+}
+
+export async function authJson(path, fallback, options) {
+  const response = await authFetch(path, fallback, options)
+  return response.json()
+}
+
+export async function publicJson(path, fallback, options = {}) {
+  const response = await request(path, fallback, options, null)
+  return response.json()
+}

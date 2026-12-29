@@ -19,7 +19,7 @@ function extractPlainText(node) {
   return ''
 }
 
-/** ChatGPT 暗色风格代码块（#0D0D0D 主体 + #2F2F2F 顶栏，与 #212121 画布无缝融合） */
+/** ChatGPT 暗色风格代码块（#1B1E26 主体 + #252A34 顶栏，与 #212121 画布无缝融合） */
 function CodeBlock({ children }) {
   const [copied, setCopied] = useState(false)
 
@@ -82,7 +82,7 @@ export default function MarkdownRenderer({ content }) {
         rehypePlugins={[rehypeHighlight]}
         components={{
           pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
-          code: ({ className, children, ...props }) => {
+          code: ({ node, className, children, ...props }) => {
             const isBlock =
               Boolean(className && className.includes('hljs')) ||
               Boolean(className && className.includes('language-'))

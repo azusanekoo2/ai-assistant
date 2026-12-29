@@ -1,8 +1,10 @@
 import { Globe, Search, Wrench } from 'lucide-react'
 import ApprovalCard from './ApprovalCard'
-import MarkdownRenderer from './MarkdownRenderer'
+import { lazy, Suspense } from 'react'
 import SourcesCard from './SourcesCard'
 import TracePanel from './TracePanel'
+
+const MarkdownRenderer = lazy(() => import('./MarkdownRenderer'))
 
 function formatTokenCount(num) {
   return Number(num || 0).toLocaleString('zh-CN')
@@ -60,7 +62,9 @@ export default function MessageItem({ msg, onResolveApproval }) {
         </div>
       ) : (
         <div className="min-w-0">
-          <MarkdownRenderer content={msg.content} />
+          <Suspense fallback={<p className="whitespace-pre-wrap break-words text-[15px]">{msg.content}</p>}>
+            <MarkdownRenderer content={msg.content} />
+          </Suspense>
           {msg.streaming && !msg.toolStatus && (
             <span className="typing-cursor" />
           )}

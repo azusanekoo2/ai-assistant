@@ -1,52 +1,69 @@
-import { useRef, useState } from 'react'
-import { deleteDocument, uploadDocument } from './api/chat'
+import { useEffect, useRef, useState } from 'react'
+import { deleteDocument, fetchDocuments } from './api/documents'
+import { createUploadQueue } from './uploadQueue'
 
-export default function useDocuments() {
-  const [documents, setDocuments] = useState([])
-  const [isUploading, setIsUploading] = useState(false)
-  const [uploadNotice, setUploadNotice] = useState(null)
-  const uploadEpoch = useRef(0)
+export default function useDocuments(initialDocuments, identity) {
+  const [documents, setDocuments] = useState(initialDocuments)
+  const [jobs, setJobs] = useState([])
+  const [error, setError] = useState('')
+  const [refreshing, setRefreshing] = useState(false)
+  const revision = useRef(0)
+  const deleted = useRef(new Set())
+  const refreshController = useRef(null)
 
-  // 注销时丢弃仍在网络中的旧账户请求。
-  const resetDocuments = () => {
-    uploadEpoch.current++
-    setIsUploading(false)
-    setDocuments([])
-    setUploadNotice(null)
-  }
+  const [queue] = useState(() => createUploadQueue(setJobs, (doc) => {
+    if (deleted.current.has(doc.id)) return
+    revision.current++
+    setDocuments((prev) => [doc, ...prev.filter((d) => d.id !== doc.id)])
+  }))
 
-  const handleFileChange = async (e) => {
-    const file = e.target.files?.[0]
-    e.target.value = ''
-    if (!file) return
+  useEffect(() => {
+    // 切换凭证与 React 卸载之间也必须同步清空尚未发送的文件。
+    const clear = () => {
+      queue.clear()
+      refreshController.current?.abort()
+    }
+    identity.addEventListener('abort', clear, { once: true })
+    return () => {
+      identity.removeEventListener('abort', clear)
+      clear()
+    }
+  }, [queue, identity])
 
-    setUploadNotice(null)
-    const epoch = uploadEpoch.current
-    setIsUploading(true)
+  const refresh = async () => {
+    refreshController.current?.abort()
+    const controller = new AbortController()
+    refreshController.current = controller
+    const start = revision.current
+    setRefreshing(true)
+    setError('')
     try {
-      const newDoc = await uploadDocument(file)
-      if (epoch !== uploadEpoch.current) return
-      setDocuments(prev => [newDoc, ...prev.filter(d => d.id !== newDoc.id)])
-      if (newDoc.reused) setUploadNotice({ name: newDoc.filename })
+      const list = await fetchDocuments(controller.signal)
+      if (!controller.signal.aborted && revision.current === start) setDocuments(list)
     } catch (err) {
-      if (epoch === uploadEpoch.current) setUploadNotice({ error: err.message })
+      if (err.name !== 'AbortError') setError('刷新失败，请检查网络')
     } finally {
-      if (epoch === uploadEpoch.current) setIsUploading(false)
+      if (!controller.signal.aborted) setRefreshing(false)
     }
   }
 
-  const handleDeleteDoc = async (docId) => {
-    const epoch = uploadEpoch.current
-    setUploadNotice(null)
+  const remove = async (docId) => {
+    setError('')
     try {
       await deleteDocument(docId)
-      if (epoch !== uploadEpoch.current) return
-      setDocuments((prev) => prev.filter((d) => d.id !== docId))
     } catch (err) {
-      if (epoch === uploadEpoch.current) setUploadNotice({ error: err.message })
+      if (err.name === 'AbortError') return
+      if (err.status !== 404) {
+        setError(err.message)
+        return
+      }
     }
+    revision.current++
+    deleted.current.add(docId)
+    queue.removed(docId)
+    setDocuments((prev) => prev.filter((d) => d.id !== docId))
+    return true
   }
 
-  return { documents, setDocuments, isUploading, uploadNotice, resetDocuments,
-    handleFileChange, handleDeleteDoc }
+  return { documents, jobs, queue, remove, refresh, refreshing, error }
 }
