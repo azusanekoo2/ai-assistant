@@ -1,23 +1,28 @@
 # 个人 AI 知识助手与多工具 Agent 工作台
 
-一个从零开始、不依赖重型黑盒框架的 AI 全栈实战项目。集成了 **流式多轮对话、私有知识库混合检索（Agentic Hybrid RAG）、自主联网搜索与网页精读、Markdown 代码高亮、多用户 JWT 数据隔离、Token 用量统计**，并提供 **Docker 单容器 + Caddy 自动 HTTPS** 一键部署方案。
+用浏览器管理自己的 TXT、Markdown 和 PDF 资料，按原文查找、核对引用，或选定资料向模型提问。系统使用 React 19、FastAPI 和 SQLite WAL，支持多账号、流式回答、网页检索与需要用户确认的 MCP 工具。
 
-## 核心特性
+**初次体验不需要模型密钥。** 启动后注册账号，打开「资料库」，选择「关键词导入」，导入 [示例手册](docs/sample-rag-handbook.md)。输入 `ERR-E407`，打开命中的片段，即可查看上下文或复制原文。模型配置与数据流见 [资料库使用说明](docs/library.md)。
 
-- **流式交互与 Markdown 高亮**：FastAPI 异步 SSE 逐字输出，前端支持 GFM 表格、语法高亮代码块与一键复制。
-- **Agentic Hybrid RAG（私有知识库）**：支持上传 `.md` / `.txt` / `.pdf`，纯 Python + NumPy 实现段落优先滑动窗口切块、Gemini 向量余弦相似度 + 中文 2-gram 关键词 + RRF 融合排序，附可展开核对的原文引用卡片。
-- **自主联网与网页精读**：内置免费免 Key 的 `web_search`（DuckDuckGo）与 `fetch_webpage` 工具，带 **SSRF 公网 IP 校验与重定向逐跳防绕过**，支持可点击外链引用卡片。
-- **多用户鉴权与 Token 记账**：`bcrypt` 加盐密码存储 + `PyJWT` 7 天通行证，全链路 `user_id` 数据隔离，实时累加多轮工具调用的真实 Token 消耗。
-- **MCP 扩展 + 网页人工审批流 + 实时 Trace UI**：内置纯标准库异步 stdio MCP 桥接与零依赖演示工具（高精度计算 / 字数统计 / 时区换算），支持 `mcp_servers.json` 热扩展；外部 MCP 工具强制走网页端 Human-in-the-Loop 审批卡片（强校验 `user_id` 防越权 + 60s 超时自动拒绝），并在每条回复顶部提供可折叠的 Agent 执行轨迹时间轴、DeepSeek V4 峰谷费用与快速/深度模式切换。
-- **轻量生产级部署**：SQLite `WAL` 并发模式 + 多阶段 `Dockerfile` 单容器托管前后端 + Caddy 自动申请/续期 Let's Encrypt HTTPS 证书。
+## 使用场景
+
+| 你想做的事 | 在哪里操作 | 外部模型调用 |
+|---|---|---|
+| 整理、重命名或搜索资料 | 侧栏「文档资料」或输入框旁的书本图标 | 不需要 |
+| 保存可按关键词检索的资料 | 「资料库」中选择「新文件仅按关键词导入」。未配置向量服务时自动采用此模式 | 导入期间不调用模型 |
+| 启用语义检索 | 配置向量服务后普通上传，或打开关键词资料并确认「启用语义检索」 | 向向量服务提交原文片段，可能收费 |
+| 只问所选文件 | 勾选最多 10 份资料，再点「用所选资料提问」 | 对话模型接收问题和检索结果，兼容的语义索引可触发查询向量化。本轮停用联网和 MCP |
+| 核对答案 | 展开引用，点击「查看上下文」或「复制引用」 | 阅读片段不调用模型 |
+| 查看旧会话 | 按标题或正文搜索，向上加载更早的消息 | 不需要 |
+
+未限定资料时保留原有的混合检索、网页搜索与阅读、MCP 审批、快速与深度模式、工具轨迹和用量统计。联网地址会经过公网 IP 校验，重定向逐跳复验。停止生成或网络中断时，已经收到的部分回复会保留并标注状态。可将原问题和资料范围放回输入框，检查后手动发送。
 
 ## 重复上传与并发处理
 
-同一账户再次上传内容相同的文档时，系统保留首次上传的文件名、文档 ID 和引用。页面会提示复用已有索引。文件名相同但内容变化时，系统会新建一份文档。删除旧文档后可重新上传。不同账户独立计算、存储和删除向量。
-
-- `POST /api/documents` 的成功响应新增布尔字段 `reused`。同一任务仍在处理时，重复请求等待约 15 秒，随后收到 HTTP 409 和 `Retry-After: 5`。此时可以稍后刷新文档列表。
-- 复用要求实际切片序列、向量服务地址和模型名相同。仍需解析文件和切片。服务端原地替换同名模型时，应相应更新模型标识。
-- 升级会自动新增索引表。旧文档缺少原始向量服务地址，继续保留并参与检索，不自动合并。升级后首次重新上传旧内容会新建记录。
+- 每个账号独立去重。同一索引模式下，改名不影响已处理内容的复用。内容变化会产生新文档，删除后可以重新上传。关键词与语义两种模式可以各保留一份。
+- 浏览器支持多选和拖入文件，同时处理两个任务。安全上下文下，对至少 256 KiB 的文件优先核对字节摘要。命中已有资料时无需再传正文。服务器独立解析并计算新文件的切片指纹。
+- 大文件支持 HTTP 202 异步回执。相同切片的并发请求最多等待约 15 秒，随后可收到含任务号的 HTTP 409。网页按 `Retry-After` 查询任务状态，刷新后可恢复等待。网络中断或超时时不会自动重传文件。
+- 语义索引按服务地址、模型名、可选的 `EMBEDDING_REVISION` 以及有序切片识别。同名模型在原端点替换时应主动更新版本。旧向量的来源无法确认、模型变更或服务不可用时，仍支持关键词检索。不会自动合并旧文档或重建收费索引。
 
 ## 系统架构
 
@@ -31,7 +36,7 @@ flowchart LR
     App <--> Web["DuckDuckGo / 公网网页<br/>SSRF 安全校验"]
 ```
 
-完整架构图、数据库 ER 关系与安全设计见：[docs/architecture.md](docs/architecture.md)。
+完整架构图、数据库 ER 关系与安全设计见 [docs/architecture.md](docs/architecture.md)。
 
 ## 技术栈
 
@@ -48,8 +53,11 @@ flowchart LR
 - [x] **阶段 5**：Markdown 代码高亮一键复制、联网搜索与网页精读（防 SSRF）、暗色 UI 重设计、会话搜索与 GitHub Actions 自动构建
 - [x] **阶段 6**：AI Evals 自动化评测体系（30 题黄金考卷、3 策略检索消融实验与 LLM-as-a-Judge 忠实度裁判）
 - [x] **阶段 7**：异步 stdio MCP 工具接入、网页端 Human-in-the-Loop 审批流、实时折叠 Agent Trace 面板与 DeepSeek V4 快速/深度双模切换
+- [x] **阶段 8**　按账号去重与任务恢复、可搜索资料库、关键词导入、限定资料问答、显式语义升级与长会话翻页
 
-## AI Evals 实测指标
+## 历史 AI Evals 指标
+
+以下是既有版本的真实模型评测记录。当前版本的离线回归和模拟服务基准单独见 [验证与性能说明](docs/verification.md)。
 
 基于 30 题黄金评测集（精确编号 8 + 语义改写 8 + 防幻觉陷阱 6 + 多工具路由 8）的真实运行结果（详见 [docs/eval-report.md](docs/eval-report.md)）：
 
@@ -63,44 +71,56 @@ flowchart LR
 
 ## 快速开始
 
-### 1. 配置环境变量
-```bash
-cp backend/.env.example backend/.env
-```
-编辑 `backend/.env`，填入你的 `DEEPSEEK_API_KEY`、`EMBEDDING_API_KEY`（Gemini 或其他 OpenAI 兼容向量端点）以及至少 32 位的随机 `JWT_SECRET_KEY`。
+### 1. 准备运行环境
 
-### 2. 本地开发运行
+开发和 CI 使用 Python 3.13、Node.js 22。以下命令从仓库根目录执行。
 
-**启动后端（终端 1）**：
 ```bash
-cd backend
-python -m venv venv
-source venv/Scripts/activate   # Windows Git Bash；Linux/macOS 为 source venv/bin/activate
-pip install -r requirements.txt
-python main.py
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r backend/requirements.txt
+(cd frontend && npm ci)
 ```
 
-**启动前端（终端 2）**：
-```bash
-cd frontend
-npm install
-npm run dev
-```
-访问 `http://localhost:5173`（Vite 已自动将 `/api` 代理至 `http://127.0.0.1:8000`）。
+Windows Git Bash 可用 `source .venv/Scripts/activate`。仅在还没有本地配置时，用 `cp backend/.env.example backend/.env` 创建配置。保留已有的 JWT 签名密钥、数据库路径和服务端点。请勿提交实际的配置文件。
 
-### 3. Docker 单容器一键运行
+| 配置 | 用途 |
+|---|---|
+| `JWT_SECRET_KEY` | 生产使用固定的高强度随机密钥，建议至少 32 个随机字节。缺省时只在当前进程有效，重启后需重新登录 |
+| `DEEPSEEK_API_KEY` | 仅对话需要，支持自定义 `DEEPSEEK_BASE_URL`、快速与深度模型 |
+| `EMBEDDING_API_KEY` | 仅向量服务需要。使用兼容 OpenAI 的端点，同时设置 `EMBEDDING_BASE_URL` 与 `EMBEDDING_MODEL` |
+| `EMBEDDING_REVISION` | 默认留空兼容原去重指纹。配置变更不会主动发起向量请求 |
+| `DB_PATH` | 本地默认 `backend/chat.db`，容器内默认 `/app/data/chat.db` |
+
+### 2. 启动网页
+
+在已激活虚拟环境的终端运行 `python backend/main.py`，再在第二个终端运行 `cd frontend && npm run dev`。打开 `http://localhost:5173`。Vite 会把 `/api` 转发给本机 8000 端口。
+
+### 3. 单容器运行
+
 ```bash
 docker compose up -d --build
 ```
-浏览器直接访问 `http://127.0.0.1:8000`（前后端同源托管，数据库持久化于 `./data/chat.db`）。
 
-### 4. 公网自动 HTTPS 部署
-详见保姆级部署手册：[docs/deploy-gcp.md](docs/deploy-gcp.md)（支持通过 `deploy/server_setup.sh <公网IP>` 一键完成 Swap、Docker 与 Caddy 自动 HTTPS 配置）。
+Compose 读取 `backend/.env`。打开 `http://127.0.0.1:8000`，数据库位于宿主机 `./data/chat.db`。升级前备份数据库，首次打开会自动迁移表结构。**保持单 Worker**，网页审批依赖进程内事件。公网部署、Caddy 和备份步骤见 [部署手册](docs/deploy-gcp.md)。
+
+### 4. 离线验证
+
+```bash
+python -m unittest discover -s tests -v
+(cd frontend && npm test && npm run build)
+python scripts/check_file_size.py --all
+```
+
+最后一条用于 Git 工作副本。真实模型评测需要有效密钥且可能收费，不属于上述离线验证。浏览器、容器重启和基准测试命令见 [验证说明](docs/verification.md)。
 
 ## 项目文档
-- [AI Evals 自动化评测报告](docs/eval-report.md)
-- [界面设计规范](DESIGN.md)
+
+- [资料库操作、模型调用与接口约定](docs/library.md)
+- [验证、性能和已知限制](docs/verification.md)
 - [系统架构与安全设计](docs/architecture.md)
+- [历史 AI Evals 评测报告](docs/eval-report.md)
+- [界面设计规范](DESIGN.md)
 - [初始技术选型决策](docs/decisions-tech-stack.md)
 - [阶段 4 鉴权与容器化决策](docs/decisions-stage4.md)
 - [Google Cloud 公网 HTTPS 部署手册](docs/deploy-gcp.md)

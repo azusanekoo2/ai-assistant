@@ -14,7 +14,7 @@ flowchart TB
         subgraph App["Docker 单容器（ai-assistant-app · Python 3.13 + Uvicorn 异步）"]
             Static["静态前端托管<br/>/ 与 /assets（防路径穿越校验）"]
             Auth["多用户认证门禁 auth.py<br/>bcrypt 加盐哈希 · PyJWT 7天通行证"]
-            Core["核心对话引擎 main.py<br/>SSE 流式 · 多工具循环 · Token 累加记账"]
+            Core["对话路由 main.py + chat_stream.py<br/>SSE 流式 · 多工具循环 · Token 累加记账"]
             RAG["Hybrid RAG 引擎 rag.py<br/>文本/PDF 解析 · 滑动窗口切块 · 向量+关键词 RRF"]
             Web["联网工具 web_tools.py<br/>ddgs 搜索 · httpx 网页抓取 · SSRF 内网拦截"]
         end
@@ -72,6 +72,8 @@ erDiagram
         TEXT role
         TEXT content
         TEXT sources_json
+        TEXT trace_json
+        TEXT scope_json
         INTEGER prompt_tokens
         INTEGER completion_tokens
         TEXT created_at
@@ -83,7 +85,23 @@ erDiagram
         INTEGER file_size
         INTEGER chunk_count
         TEXT embedding_model
+        TEXT embedding_space
+        TEXT index_mode
         TEXT created_at
+    }
+    document_uploads {
+        TEXT user_id PK,FK
+        TEXT fingerprint PK
+        TEXT doc_id FK,UK
+        TEXT upgrade_id FK
+        TEXT owner
+        REAL expires_at
+        TEXT upload_id
+        TEXT source_key
+        TEXT pending_filename
+        INTEGER total_chunks
+        INTEGER processed_chunks
+        REAL started_at
     }
     doc_chunks {
         INTEGER id PK
@@ -102,13 +120,13 @@ erDiagram
 | **越权防护 (IDOR)** | `Depends(get_current_user)` + 全链路 `WHERE user_id = ?` | 杜绝跨用户查看/删除会话，以及 RAG 搜出他人私有笔记 |
 | **SSRF 防护** | DNS 解析校验全量 IP 为公网地址 + 重定向逐跳重验 | 防止公网用户诱导 `fetch_webpage` 探测本机或云主机元数据 (`169.254.169.254`) |
 | **静态托管安全** | `Path.resolve()` + `is_relative_to(STATIC_DIR)` | 阻断 `../../.env` 路径穿越读取敏感文件 |
-| **并发与持久化** | SQLite `WAL` 模式 + `busy_timeout = 5000` + Docker Volume | 多用户并发读写不撞锁，升级重建容器不丢数据 |
+| **并发与持久化** | SQLite `WAL` 模式 + `busy_timeout = 5000` + Docker Volume | 缓解读写竞争，使用持久卷保留数据 |
 | **流式体验** | FastAPI `X-Accel-Buffering: no` + Caddy `flush_interval -1` | 禁用反向代理缓冲，保证公网 HTTPS 下打字机实时吐字 |
 
 
 ## 4. 上传任务的并发控制
 
-`rag.ingest_document` 在线程池中解析文件和切片。服务端将向量端点、模型名和有序切片编码成 JSON 并计算 SHA-256。登录用户 ID 与该指纹组成 `document_uploads` 的联合主键。索引只对同一个 SQLite 数据库的连接生效。
+`rag.ingest_document` 在线程池中解析文件和切片。语义模式将向量端点、模型名、可选版本和有序切片编码成 JSON 并计算 SHA-256。关键词模式使用独立的指纹。登录用户 ID 与该指纹组成 `document_uploads` 的联合主键。索引只对同一个 SQLite 数据库的连接生效。
 
 1. 首次请求通过一条条件写入认领任务，提交事务后再调用向量服务。其他内容可同时向量化。
 2. 同一用户的重复请求先读索引，若任务仍在运行则异步退避等待。命中已完成任务时，同时核对文档归属和索引归属。
@@ -118,3 +136,37 @@ erDiagram
 崩溃发生在外部服务已计费、数据库尚未提交之间时，重试仍可能重复计费。此机制只协调上传，网页 MCP 审批仍使用进程内事件，部署继续采用单 Worker。
 
 离线测试可运行 `python -m unittest tests.test_upload_index -v`。
+
+### 4.1 字节预检和查询回执
+
+`document_api.py` 只从登录依赖取得身份。`upload_index.py` 用随机的 `upload_id` 关联进度。它与用于写入的 `owner`、有序片段指纹和字节预检键彼此分离。查询、续约、发布和释放都绑定账号。普通文件由服务端计算字节摘要，预检输入只读，无法借此写入索引。解析规则版本、文件种类、字节数、用户和索引配置都参与预检。不同编码或行尾未命中字节预检时，仍可在服务器按最终片段复用。
+
+`POST /api/documents` 保留同步响应。客户端可使用 `Prefer: respond-async`，服务器完成解析与认领后返回 202，在响应后执行 FastAPI 后台任务。相同内容的请求在约 15 秒内等待，仍未完成则返回含随机编号的 409。浏览器用 GET 订阅进度，受时间、次数和连续失败限制。页面刷新只恢复已认领且仍有效的任务，未发送的文件留在当前工作区内存中。
+
+后台任务驻留于当前进程，只有认领状态、进度和完成结果进入 SQLite。进程被杀死时没有持久化的任务执行器可接续剩余批次。状态查询不会续租。客户端停止等待不等于向量服务取消或退费。
+
+### 4.2 批次、暂存和原位升级
+
+`vector_data.py` 验证响应中的向量有限、非零且维数一致。对带序号的批次，`rag.py` 按原序号重排并拒绝错漏。无序号时沿用服务返回顺序。多批次任务把校验后的 float32 向量顺序写入每请求独立的缓冲区，超过 2 MiB 后使用随请求关闭的临时文件。只有全部批次成功才打开最终写事务。取消时先等当前写文件或提交操作结束，再关闭缓冲区，避免工作线程读到已关闭的流。
+
+`keyword` 模式的切片列使用空 BLOB，不伪造向量。独立上传路径避免客户端连接到不支持新参数的旧服务器时误调用向量服务。升级由 `semantic_index.py` 处理，计划标识用于检测配置变化，权限由登录和 SQL 归属检查决定。目标指纹和原资料 ID 都受并发约束。只允许将关键词资料升级一次，不能覆盖既有语义索引。发布时逐项核对原文与编号，更新向量、文档和去重记录，整个事务失败时保留原检索方式。
+
+## 5. 检索、来源与资料范围
+
+- `document_store.py` 负责用户级文件读写、原文字面查找和分页。`retrieval.py` 在同一只读快照内，先筛选本人且在指定范围中的文档，然后按索引顺序迭代片段。只读兼容的向量 BLOB。保存精简得分，完成两路全局排序后再取命中的原文和文件名。
+- 索引来源以服务端点、模型名及 `EMBEDDING_REVISION` 的摘要标识。版本为空时沿用原始去重指纹。对已有去重记录但缺来源的资料，只有使用本人有序片段重算且原指纹一致才补录。更老的来源不明记录继续参与关键词检索。维数相同也不足以证明模型兼容。
+- 关键词按英文、数字和中文连续二元组计算覆盖率。支持原有单汉字和长查询规则。向量不可用时仅按关键词排序并标注 `match_mode=keyword`。检索仍需线性扫描所选片段，并为两路完整排名保留随规模增长的得分。
+- `POST /api/chat` 在创建模型客户端或写入消息之前校验所选资料全部可用。`agent.py` 只接受服务端传入的范围，模型提供的额外参数不能扩大范围。工具清单和实际调用入口都限制联网和 MCP。资料范围只限制应用提供的上下文及可调用工具，模型输出仍需核对。
+- 引用快照与资料内容的生命周期独立。重命名和原位升级保留 ID，删除后历史快照仍可读。删除文档不会撤回已提交到外部服务的数据。
+
+## 6. 会话与流式传输
+
+`session_store.py` 在同一快照内按会话和账号获取历史。浏览器先取最近 30 条，再用最早消息 ID 向前取。对话模型输入按本次提问的 ID 截止，最多取最近 20 条记录再筛选。限定范围的提问保存在 `scope_json` 中。新回复在 Trace 记下原提问 ID，防止同一会话多个标签页乱序完成时误归到另一组资料。旧回复沿用与前一个提问的邻接关系。
+
+`chat_transport.py` 在 15 秒无输出时发送 SSE 注释保活。发送失败、取消和正常结束都会关闭本次模型客户端和生成器。工具失败信息只做必要分类，避免将 SDK 的原始错误发给对话模型。部分回复保存在当前用户的会话，使用 `trace.finish_status` 标记中断或失败，后续不会当作完整回复使用。
+
+MCP 审批从创建请求时起按单调时钟计时，默认 60 秒。用户可在页面查看完整待执行参数。审批绑定请求所属账号，过期、拒绝或断连都不会授权未执行的工具。已开始执行的工具不保证可撤销。
+
+前端每个登录周期创建独立工作区，HTTP 请求绑定该周期的取消信号。跨标签页换号和退出时清空队列、草稿，取消历史加载及流式请求。切换会话期间禁用发送。草稿与选择只保留在当前用户的内存中，不写入浏览器持久存储。登录令牌仍沿用项目原有的本地存储方式。
+
+完整操作和返回码见 [资料库说明](library.md)。可重复的基准与验证步骤见 [验证说明](verification.md)。
