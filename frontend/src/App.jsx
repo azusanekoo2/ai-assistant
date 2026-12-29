@@ -21,6 +21,7 @@ export default function App() {
       setBackendInfo({
         status: health.key_configured ? 'ok' : 'no_key',
         model: health.model || 'deepseek-chat',
+        maxSelected: health.max_selected_documents,
         embeddingConfigured: Boolean(health.embedding_configured),
         embeddingModel: health.embedding_model || '',
       })

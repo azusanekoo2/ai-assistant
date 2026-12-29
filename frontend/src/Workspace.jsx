@@ -1,9 +1,7 @@
 import useDocuments from './useDocuments'
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import {
-  ArrowUp,
   PanelLeft,
-  Square,
   SquarePen,
 } from 'lucide-react'
 import {
@@ -16,6 +14,10 @@ import {
 } from './api/chat'
 import MessageItem from './components/MessageItem'
 import Sidebar from './components/Sidebar'
+import { RemoveDialog } from './components/LibraryControls'
+import Composer from './components/Composer'
+
+const Library = lazy(() => import('./components/Library'))
 
 const SAMPLE_PROMPTS = [
   '用 MCP 计算器算一下 (1280 * 0.85 + 39.9) / 3 保留两位小数',
@@ -36,7 +38,8 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
   const [sessionQuery, setSessionQuery] = useState('')
   const [isSearchingSessions, setIsSearchingSessions] = useState(false)
   const [currentSessionId, setCurrentSessionId] = useState(initial.sessions[0]?.id ?? null)
-  const library = useDocuments(initial.documents, initial.identity)
+  const library = useDocuments(initial)
+  const editor = useRef(null)
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
   )
@@ -82,6 +85,7 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
       const data = await fetchSessionMessages(sessionId, controller.signal)
       if (controller.signal.aborted) return
       setMessages(data.messages || [])
+      library.restoreScope(data.messages || [])
       if (typeof window !== 'undefined' && window.innerWidth < 768) {
         setSidebarOpen(false)
       }
@@ -125,6 +129,7 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
   }, [sessionQuery, user])
 
   const handleNewChat = () => {
+    library.setScope([])
     historyRef.current?.abort()
     if (isStreaming) abortControllerRef.current?.abort()
     setCurrentSessionId(null)
@@ -151,8 +156,7 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
         if (remaining.length > 0) {
           await selectSession(remaining[0].id)
         } else {
-          setCurrentSessionId(null)
-          setMessages([])
+          handleNewChat()
         }
       }
     } catch (err) {
@@ -184,7 +188,7 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
 
   const handleSend = async (overrideText) => {
     const text = (overrideText ?? input).trim()
-    if (!text || isStreaming) return
+    if (!text || isStreaming || library.missing) return
 
     historyRef.current?.abort()
     const userId = `u-${Date.now()}`
@@ -192,7 +196,7 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
 
     setMessages((prev) => [
       ...prev,
-      { id: userId, role: 'user', content: text },
+      { id: userId, role: 'user', content: text, document_scope: library.scope },
       {
         id: assistantId,
         role: 'assistant',
@@ -217,6 +221,7 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
         sessionId: currentSessionId,
         message: text,
         mode: chatMode,
+        documentIds: library.scope.length ? library.scope.map((d) => d.id) : undefined,
         signal: controller.signal,
         onSession: (session) => {
           setCurrentSessionId(session.id)
@@ -296,6 +301,10 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
       })
     } catch (err) {
       if (err.name !== 'AbortError') {
+        if (err.status === 404 && library.scope.length) {
+          library.refresh()
+          setInput((draft) => draft || text)
+        }
         setMessages((prev) =>
           prev.map((msg) =>
             msg.id === assistantId
@@ -325,17 +334,27 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
 
   const handleStop = () => abortControllerRef.current?.abort()
 
-  const handleKeyDown = (e) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault()
-      handleSend()
-    }
+  const applyScope = (docs) => {
+    library.setScope(docs)
+    library.close()
+    if (window.innerWidth < 768) setSidebarOpen(false)
+    requestAnimationFrame(() => editor.current?.focus())
   }
 
+  const prompts = library.scope.length
+    ? ['概括所选资料的要点，注明出处', '整理资料中的数字、日期和对应要求', '列出这几份资料涵盖的主题']
+    : SAMPLE_PROMPTS
   const currentSession = sessions.find((s) => s.id === currentSessionId)
 
   return (
     <div className="flex h-dvh bg-[#212121] text-[#ECECEC]">
+      {library.panel && (
+        <Suspense fallback={null}>
+          <Library library={library} onApply={applyScope} backendInfo={backendInfo} />
+        </Suspense>
+      )}
+      {library.removing && <RemoveDialog library={library} />}
+
       {sidebarOpen && (
         <div
           onClick={() => setSidebarOpen(false)}
@@ -419,7 +438,7 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
                 </h2>
 
                 <div className="mt-7 grid w-full max-w-2xl gap-2.5 sm:grid-cols-3">
-                  {SAMPLE_PROMPTS.map((prompt) => (
+                  {prompts.map((prompt) => (
                     <button
                       key={prompt}
                       type="button"
@@ -436,6 +455,7 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
                 <MessageItem
                   key={msg.id}
                   msg={msg}
+                  onReadSource={library.open}
                   onResolveApproval={handleResolveApproval}
                 />
               ))
@@ -444,53 +464,11 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
           </div>
         </main>
 
-        <footer className="px-4 pt-2 pb-5">
-          <div className="mx-auto max-w-3xl">
-            <div className="flex items-end gap-2 rounded-3xl border border-[#3A3A3A] bg-[#2F2F2F] p-2.5 transition-colors focus-within:border-[#525252]">
-              <textarea
-                rows={1}
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={handleKeyDown}
-                placeholder="给知识助手发消息"
-                className="max-h-36 flex-1 resize-none bg-transparent px-3 py-1.5 text-sm text-[#ECECEC] placeholder-[#9B9B9B] focus:outline-none"
-              />
-              <button
-                type="button"
-                disabled={isStreaming}
-                onClick={() => setChatMode((m) => (m === 'fast' ? 'deep' : 'fast'))}
-                title="切换快速（deepseek-flash）或深度思考（deepseek-v4-pro）模式"
-                className={`h-8 shrink-0 rounded-full border px-2.5 text-xs font-medium transition-colors disabled:opacity-50 ${
-                  chatMode === 'deep'
-                    ? 'border-[#5A5A5A] bg-[#3A3A3A] text-white'
-                    : 'border-[#3A3A3A] bg-transparent text-[#9B9B9B] hover:bg-[#383838] hover:text-[#ECECEC]'
-                }`}
-              >
-                {chatMode === 'deep' ? '深度 Pro' : '快速 Flash'}
-              </button>
-              {isStreaming ? (
-                <button
-                  type="button"
-                  onClick={handleStop}
-                  title="停止生成"
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-[#171717] transition-colors hover:bg-[#D4D4D4]"
-                >
-                  <Square className="h-3 w-3 fill-current" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => handleSend()}
-                  disabled={!input.trim()}
-                  title="发送"
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-[#171717] transition-colors hover:bg-[#D4D4D4] disabled:cursor-not-allowed disabled:bg-[#424242] disabled:text-[#212121]"
-                >
-                  <ArrowUp className="h-4 w-4" />
-                </button>
-              )}
-            </div>
-          </div>
-        </footer>
+        <Composer
+          editor={editor} input={input} setInput={setInput}
+          mode={chatMode} setMode={setChatMode} streaming={isStreaming}
+          onSend={handleSend} onStop={handleStop} library={library}
+        />
       </div>
     </div>
   )

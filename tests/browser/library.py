@@ -1,0 +1,119 @@
+"""在真实浏览器中验证资料库与聊天引用的完整往返。"""
+
+import re
+from playwright.sync_api import expect
+
+
+def verify_library(tab, embed, capture):
+    title = "员工手册.md"
+    renamed = "门店运营手册.md"
+    instructions = "晚班交接前核对库存、收银记录和设备状态。\n\n"
+    handbook = "\n\n".join([
+        "第 %d 章 · 门店流程\n" % i + instructions * 16 for i in range(1, 13)
+    ]) + "\n\n值班事件编号 AX-725，先联系当班主管。"
+    tab.locator('aside input[type="file"]').set_input_files([
+        {"name": name, "mimeType": "text/plain", "buffer": text.encode()}
+        for name, text in [
+            (title, handbook), (title, "第二份同名资料，包含值班表。"),
+            ("工作日历.txt", "本季度活动时间为下午三点。"), ("图片.png", "unsupported"),
+        ]
+    ])
+    expect(tab.get_by_text("文档资料（3）")).to_be_visible()
+    expect(tab.get_by_role("alert")).to_contain_text("仅支持")
+    tab.get_by_title("关闭提示").click()
+    expect(tab.get_by_title(title)).to_have_count(2)
+    tab.get_by_title("打开资料库").click()
+    dialog = tab.get_by_role("dialog")
+    expect(dialog.get_by_role("heading", name="资料库")).to_be_visible()
+    search = dialog.get_by_label("搜索文件名或正文", exact=True)
+    search.fill("AX-725")
+    expect(dialog.get_by_title(title, exact=True).filter(has_text="AX-725")).to_be_visible()
+    expect(dialog.get_by_role("article").filter(has_text="AX-725")).to_be_in_viewport()
+    expect(dialog.locator("mark").first).to_have_text("AX-725")
+    expect(dialog.get_by_title("下一页")).to_be_disabled()
+    expect(dialog.locator("article mark").first).to_be_in_viewport()
+    capture(tab, "library-match")
+    dialog.get_by_title("上一页").click()
+    expect(dialog.get_by_title("下一页")).to_be_enabled()
+    dialog.get_by_title("下一页").click()
+    expect(dialog.get_by_role("article").filter(has_text="AX-725")).to_be_visible()
+    inside = dialog.get_by_label("在这份文档中查找", exact=True)
+    inside.fill("值班事件")
+    expect(dialog.get_by_text("匹配 1 个片段")).to_be_visible()
+    dialog.get_by_text("查看上下文").click()
+    expect(inside).to_have_value("")
+    expect(dialog.get_by_role("article").filter(has_text="AX-725")).to_be_in_viewport()
+    before = sum(embed.calls.values())
+    dialog.get_by_title("重命名文档").click()
+    dialog.get_by_label("文件名", exact=True).fill(renamed)
+    dialog.get_by_title("保存文件名").click()
+    expect(dialog.get_by_role("heading", name=renamed)).to_be_visible()
+    expect(dialog.get_by_title(renamed, exact=True).filter(has_text="AX-725")).to_be_visible()
+    assert before == sum(embed.calls.values())
+    search.fill("")
+    dialog.get_by_role("checkbox", name="选择 工作日历.txt").check()
+    dialog.get_by_role("checkbox", name="选择 " + renamed).check()
+    expect(dialog.get_by_text("已选 2 / 10")).to_be_visible()
+    dialog.get_by_title(renamed, exact=True).filter(has_text="个片段").click()
+    expect(dialog.get_by_role("article").first).to_be_visible()
+    capture(tab, "library-desktop")
+    dialog.get_by_text("用所选资料提问").click()
+    expect(tab.get_by_text("仅查 2 份资料")).to_be_visible()
+    tab.get_by_title("查看或选择资料").click()
+    dialog.get_by_title(renamed, exact=True).filter(has_text="个片段").click()
+    dialog.get_by_text("仅问这份").click()
+    tab.get_by_role("textbox", name="消息").fill("值班事件如何处理？")
+    with tab.expect_response(lambda res: res.url.endswith("/api/chat")) as posted:
+        tab.get_by_title("发送").click()
+    assert len(posted.value.request.post_data_json["document_ids"]) == 1
+    expect(tab.get_by_text("复制代码", exact=True)).to_be_visible()
+    expect(tab.get_by_text(re.compile("参考了 [0-9]+ 处文档片段"))).to_be_visible()
+    tab.get_by_text(re.compile("参考了 [0-9]+ 处文档片段")).click()
+    expect(tab.locator("main")).not_to_contain_text("第二份同名资料")
+    expect(tab.locator("main")).to_contain_text(renamed)
+    capture(tab, "chat-sources")
+    tab.get_by_text("查看上下文").first.click()
+    expect(dialog.get_by_role("heading", name=renamed)).to_be_visible()
+    expect(dialog.get_by_role("article").first).to_be_visible()
+    tab.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
+    tab.reload()
+    expect(tab.locator("footer")).to_contain_text("仅查 " + renamed)
+    expect(tab.get_by_text("复制代码", exact=True)).to_be_visible()
+
+    for width, height in [(390, 844), (320, 568), (768, 720)]:
+        tab.set_viewport_size({"width": width, "height": height})
+        tab.get_by_title("查看或选择资料").click()
+        expect(dialog.get_by_label("搜索文件名或正文", exact=True)).to_be_visible()
+        dialog.get_by_role("button", name=re.compile("工作日历.txt")).first.click()
+        expect(dialog.get_by_role("article").first).to_be_visible()
+        expect(dialog.get_by_text("仅问这份")).to_be_in_viewport()
+        assert dialog.evaluate("(el) => el.scrollWidth <= el.clientWidth + 1")
+        capture(tab, f"library-{width}")
+        if width < 768:
+            dialog.get_by_title("返回列表").click()
+            expect(dialog.get_by_label("搜索文件名或正文", exact=True)).to_be_visible()
+        dialog.get_by_title("关闭资料库").click()
+        assert tab.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+
+    tab.set_viewport_size({"width": 1280, "height": 800})
+    tab.get_by_title("查看或选择资料").click()
+    dialog.get_by_title(renamed, exact=True).filter(has_text="个片段").click()
+    dialog.get_by_title("删除这份文档").click()
+    tab.get_by_role("button", name="取消", exact=True).click()
+    expect(tab.get_by_role("dialog")).to_have_count(1)
+    dialog.get_by_title("删除这份文档").click()
+    tab.get_by_role("button", name="确认删除").click()
+    expect(tab.get_by_role("dialog")).to_have_count(1)
+    expect(dialog.get_by_text("2 份", exact=True)).to_be_visible()
+    dialog.get_by_title("关闭资料库").click()
+    expect(tab.locator("footer")).to_contain_text("所选资料已失效")
+    tab.get_by_role("textbox", name="消息").fill("补充问题")
+    expect(tab.get_by_title("发送")).to_be_disabled()
+    tab.get_by_text(re.compile("参考了 [0-9]+ 处文档片段")).click()
+    tab.get_by_text("查看上下文").first.click()
+    expect(dialog.get_by_role("alert")).to_contain_text("原文档已删除")
+    tab.keyboard.press("Escape")
+    tab.get_by_title("清除资料范围").click()
+    expect(tab.get_by_title("发送")).to_be_enabled()
+    print("PASS batch upload, literal search, anchors, rename, scope, SSE, history, mobile, delete", flush=True)

@@ -11,12 +11,17 @@ function formatTokenCount(num) {
 }
 
 /** 单条对话消息渲染（用户右对齐胶囊 / 助手 Trace + 审批卡片 + Markdown + 引用卡片 + Token 脚标） */
-export default function MessageItem({ msg, onResolveApproval }) {
+export default function MessageItem({ msg, onResolveApproval, onReadSource }) {
   const msgTokens = (msg.prompt_tokens || 0) + (msg.completion_tokens || 0)
 
   if (msg.role === 'user') {
     return (
-      <div className="flex justify-end">
+      <div className="flex flex-col items-end gap-1.5">
+        {msg.document_scope?.length > 0 && (
+          <span className="max-w-[80%] truncate pr-2 text-xs text-[#B4B4B4]" title={msg.document_scope.map((d) => d.filename).join('、')}>
+            {msg.document_scope.length === 1 ? `仅查 ${msg.document_scope[0].filename}` : `仅查 ${msg.document_scope.length} 份资料`}
+          </span>
+        )}
         <div className="max-w-[78%] rounded-3xl bg-[#2F2F2F] px-4.5 py-3 text-[15px] leading-[1.7] whitespace-pre-wrap break-words text-[#ECECEC]">
           {msg.content}
         </div>
@@ -54,7 +59,7 @@ export default function MessageItem({ msg, onResolveApproval }) {
         </div>
       )}
 
-      <SourcesCard sources={msg.sources} />
+      <SourcesCard sources={msg.sources} onRead={onReadSource} />
 
       {msg.isError ? (
         <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">

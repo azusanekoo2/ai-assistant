@@ -41,6 +41,7 @@ export async function streamChat({
   sessionId,
   message,
   mode = 'fast',
+  documentIds,
   onSession,
   onToolEvent,
   onApprovalRequest,
@@ -56,6 +57,7 @@ export async function streamChat({
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       session_id: sessionId || null,
+      document_ids: documentIds,
       message,
       mode,
     }),

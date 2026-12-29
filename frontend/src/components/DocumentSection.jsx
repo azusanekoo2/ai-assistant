@@ -1,5 +1,5 @@
-import { useRef } from 'react'
-import { FileText, Loader2, RefreshCw, Trash2, Upload, X } from 'lucide-react'
+import { ChevronRight, FileText, Loader2, RefreshCw, Trash2, X } from 'lucide-react'
+import { UploadButton } from './LibraryControls'
 
 const iconButton = 'shrink-0 rounded-md p-1.5 text-[#B4B4B4] hover:bg-[#383838] hover:text-white disabled:opacity-50'
 const jobText = {
@@ -8,7 +8,7 @@ const jobText = {
   queued: '等待上传',
 }
 
-function UploadItem({ job, queue }) {
+export function UploadItem({ job, queue }) {
   const busy = ['uploading', 'waiting'].includes(job.state)
   const error = job.state === 'error'
   return (
@@ -35,26 +35,21 @@ function UploadItem({ job, queue }) {
 }
 
 export default function DocumentSection({ library, backendInfo }) {
-  const input = useRef(null)
-  const { documents, jobs, queue, remove, refresh, refreshing, error } = library
+  const { documents, jobs, queue, confirmRemoval, refresh, refreshing, error } = library
   return (
     <section className="flex max-h-[40%] min-h-0 flex-col border-t border-[#2E2E2E] px-3 py-3">
       <div className="mb-1.5 flex items-center justify-between">
-        <span className="text-xs font-medium text-[#AFAFAF]">文档资料（{documents.length}）</span>
-        <input
-          ref={input} type="file" multiple accept=".txt,.md,.pdf" className="hidden"
-          onChange={(e) => {
-            queue.add(Array.from(e.target.files || []))
-            e.target.value = ''
-          }}
-        />
+        <button
+          type="button" title="打开资料库" onClick={() => library.open()}
+          className="flex items-center gap-0.5 rounded-md py-1 text-xs font-medium text-[#B4B4B4] hover:text-white"
+        >
+          <span>文档资料（{documents.length}）</span><ChevronRight className="h-3.5 w-3.5" />
+        </button>
         <div className="flex items-center gap-0.5">
           <button type="button" title="刷新文档列表" disabled={refreshing} onClick={refresh} className={iconButton}>
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
           </button>
-          <button type="button" onClick={() => input.current?.click()} className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-[#ECECEC] hover:bg-[#383838]">
-            <Upload className="h-3.5 w-3.5" />上传
-          </button>
+          <UploadButton queue={queue} className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-[#ECECEC] hover:bg-[#383838]" />
         </div>
       </div>
       <div className="min-h-0 overflow-y-auto">
@@ -62,15 +57,17 @@ export default function DocumentSection({ library, backendInfo }) {
           <p className="mb-2 rounded-lg bg-amber-500/10 px-2.5 py-2 text-xs text-amber-300">未配置向量模型密钥，暂无法上传文档。</p>
         )}
         {error && <p role="alert" className="mb-1.5 text-xs text-rose-300">{error}</p>}
-        {jobs.filter((job) => job.state !== 'done').map((job) => <UploadItem key={job.id} job={job} queue={queue} />)}
+        {!library.panel && jobs.filter((job) => job.state !== 'done').map((job) => <UploadItem key={job.id} job={job} queue={queue} />)}
         {!documents.length && !jobs.length && (
           <p className="py-1 text-xs leading-relaxed text-[#9B9B9B]">可多选 .md / .txt / .pdf，单个文件不超过 10 MB。</p>
         )}
         {documents.map((doc) => (
           <div key={doc.id} className="group flex items-center gap-1.5 rounded-lg py-0.5 pl-1.5 text-xs text-[#D4D4D4] hover:bg-[#242424]">
-            <FileText className="h-3.5 w-3.5 shrink-0 text-[#9B9B9B]" />
-            <span className="min-w-0 flex-1 truncate" title={doc.filename}>{doc.filename}</span>
-            <button type="button" onClick={() => remove(doc.id)} title="删除文档" className={`${iconButton} hover:text-rose-300 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100`}>
+            <button type="button" onClick={() => library.open(doc.id)} className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-left">
+              <FileText className="h-3.5 w-3.5 shrink-0 text-[#9B9B9B]" />
+              <span className="truncate" title={doc.filename}>{doc.filename}</span>
+            </button>
+            <button type="button" onClick={() => confirmRemoval(doc)} title="删除文档" className={`${iconButton} hover:text-rose-300 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100`}>
               <Trash2 className="h-3.5 w-3.5" />
             </button>
           </div>

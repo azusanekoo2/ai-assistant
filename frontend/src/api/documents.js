@@ -23,3 +23,20 @@ export async function fetchUploadStatus(id, signal) {
   )
   return { ...await res.json(), retryAfter: res.headers.get('Retry-After') }
 }
+
+export function searchDocuments(q, offset, signal) {
+  const params = new URLSearchParams({ q, offset })
+  return authJson(`/api/documents/search?${params}`, '查找资料失败', { signal, cache: 'no-store' })
+}
+
+export function readChunks(id, page, size, q, signal) {
+  const params = new URLSearchParams({ page, size, q })
+  return authJson(`/api/documents/${encodeURIComponent(id)}/chunks?${params}`, '加载片段失败',
+    { signal, cache: 'no-store' })
+}
+
+export function renameDocument(id, filename) {
+  return authJson(`/api/documents/${encodeURIComponent(id)}`, '重命名失败', {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ filename }),
+  })
+}

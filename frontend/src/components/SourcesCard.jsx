@@ -8,7 +8,7 @@ import {
 } from 'lucide-react'
 
 /** 暗色可展开的知识库片段与网页参考来源卡片 */
-export default function SourcesCard({ sources }) {
+export default function SourcesCard({ sources, onRead }) {
   const [open, setOpen] = useState(false)
   if (!sources || sources.length === 0) return null
 
@@ -88,7 +88,7 @@ export default function SourcesCard({ sources }) {
                 className="rounded-lg bg-[#242424] p-3"
               >
                 <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[#9B9B9B]">
-                  <span className="font-medium text-[#ECECEC]">
+                  <span className="break-all font-medium text-[#ECECEC]">
                     {src.filename}（片段 {src.chunk_index}）
                   </span>
                   <span>
@@ -98,6 +98,12 @@ export default function SourcesCard({ sources }) {
                 <p className="line-clamp-4 whitespace-pre-wrap leading-relaxed text-[#B4B4B4]">
                   {src.content}
                 </p>
+                {src.doc_id && (
+                  <button type="button" onClick={() => onRead(src.doc_id, src.chunk_index)}
+                    className="mt-2 inline-flex items-center gap-1 text-[#D4D4D4] hover:text-white">
+                    查看上下文 <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
             )
           })}

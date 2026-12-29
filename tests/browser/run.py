@@ -19,7 +19,11 @@ from playwright.sync_api import expect, sync_playwright
 import uvicorn
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "backend"))
+
+from tests.fake_chat import OfflineChat
+from tests.browser.library import verify_library
 
 
 class OfflineEmbeddings:
@@ -75,7 +79,9 @@ def offline_server(full_wait):
         config = uvicorn.Config(main.app, log_level="error", lifespan="off", ws="none")
         server = uvicorn.Server(config)
         thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
-        with patch.object(rag, "embed_texts", embed):
+        with patch.object(rag, "embed_texts", embed), patch.object(
+            main, "get_deepseek_client", return_value=(OfflineChat(), "offline")
+        ):
             thread.start()
             try:
                 deadline = time.monotonic() + 10
@@ -121,6 +127,7 @@ def check_uploads(context, base, embed, full_wait, capture):
     expect(owner.get_by_text("内容已存在", exact=False)).to_be_visible()
     expect(owner.get_by_title("删除文档")).to_have_count(1)
     owner.get_by_title("删除文档").click()
+    owner.get_by_role("button", name="确认删除").click()
     count(owner, 0)
     send(owner, "two.md", "hello")
     count(owner, 1)
@@ -226,7 +233,8 @@ def main():
         context.on("page", lambda page: page.on("pageerror", lambda err: errors.append(str(err))))
         context.set_default_timeout(7500)
         try:
-            check_uploads(context, base, embed, args.full_wait, capture)
+            _, tab = check_uploads(context, base, embed, args.full_wait, capture)
+            verify_library(tab, embed, capture)
             assert not errors, errors
         except Exception:
             for idx, page in enumerate(context.pages):

@@ -1,12 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
-import { deleteDocument, fetchDocuments } from './api/documents'
+import { deleteDocument, fetchDocuments, renameDocument } from './api/documents'
 import { createUploadQueue } from './uploadQueue'
 
-export default function useDocuments(initialDocuments, identity) {
+function lastScope(messages) {
+  return messages.findLast((msg) => msg.role === 'user')?.document_scope || []
+}
+
+export default function useDocuments({ documents: initialDocuments, messages, identity }) {
   const [documents, setDocuments] = useState(initialDocuments)
   const [jobs, setJobs] = useState([])
   const [error, setError] = useState('')
   const [refreshing, setRefreshing] = useState(false)
+  const [panel, setPanel] = useState(null)
+  const [removing, setRemoving] = useState(null)
+  const [selected, setScope] = useState(() => lastScope(messages))
+  const scope = selected.map((d) => documents.find((doc) => doc.id === d.id) || { ...d, missing: true })
+  const missing = scope.some((d) => d.missing)
   const revision = useRef(0)
   const deleted = useRef(new Set())
   const refreshController = useRef(null)
@@ -47,6 +56,13 @@ export default function useDocuments(initialDocuments, identity) {
     }
   }
 
+  const rename = async (docId, filename) => {
+    const renamed = await renameDocument(docId, filename)
+    revision.current++
+    setDocuments((prev) => prev.map((doc) => doc.id === renamed.id ? { ...doc, ...renamed } : doc))
+    queue.removed(docId)
+  }
+
   const remove = async (docId) => {
     setError('')
     try {
@@ -62,8 +78,23 @@ export default function useDocuments(initialDocuments, identity) {
     deleted.current.add(docId)
     queue.removed(docId)
     setDocuments((prev) => prev.filter((d) => d.id !== docId))
+    setRemoving(null)
+    if (panel) setPanel({})
     return true
   }
 
-  return { documents, jobs, queue, remove, refresh, refreshing, error }
+  const open = (id, chunk) => {
+    setPanel({ id, chunk })
+    refresh()
+  }
+  const confirmRemoval = (doc) => {
+    setError('')
+    setRemoving(doc)
+  }
+
+  return {
+    documents, jobs, queue, remove, refresh, refreshing, error, rename,
+    panel, open, close: () => setPanel(null), removing, confirmRemoval,
+    scope, missing, setScope, restoreScope: (history) => setScope(lastScope(history)),
+  }
 }
