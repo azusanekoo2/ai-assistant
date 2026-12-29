@@ -31,7 +31,7 @@ COPY backend/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir --default-timeout=120 --retries 5 -i ${PIP_INDEX_URL} -r requirements.txt
 
 # 仅拷贝后端源码文件，严防把本地 .env 或本地 chat.db 打进镜像
-COPY backend/agent.py backend/approval.py backend/auth.py backend/builtin_mcp_server.py backend/chat_stream.py backend/db.py backend/storage.py backend/document_store.py backend/vector_data.py backend/upload_index.py backend/mcp_bridge.py backend/rag.py backend/retrieval.py backend/trace_util.py backend/web_tools.py backend/main.py ./
+COPY backend/agent.py backend/approval.py backend/auth.py backend/builtin_mcp_server.py backend/chat_stream.py backend/db.py backend/storage.py backend/document_store.py backend/document_api.py backend/vector_data.py backend/upload_index.py backend/mcp_bridge.py backend/rag.py backend/retrieval.py backend/trace_util.py backend/web_tools.py backend/main.py ./
 
 # 拷贝阶段 1 构建好的前端静态文件，由 FastAPI 同源托管
 COPY --from=frontend-builder /frontend/dist ./static

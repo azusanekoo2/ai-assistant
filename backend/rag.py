@@ -283,6 +283,7 @@ async def hybrid_search(
     query: str,
     top_k: int = 4,
     db_path: Path | None = None,
+    *, document_ids: list[str] | None = None,
 ) -> list[dict]:
     """仅在本账户存在兼容索引时请求模型。向量不可用时保留关键词检索。"""
     if not query.strip() or top_k <= 0:
@@ -290,7 +291,7 @@ async def hybrid_search(
     _, endpoint, model = get_embedding_config()
     space = upload_index.space_id(endpoint, model)
     vector = None
-    if await asyncio.to_thread(document_store.has_vectors, user_id, endpoint, model, db_path):
+    if await asyncio.to_thread(document_store.has_vectors, user_id, endpoint, model, db_path, document_ids):
         try:
             vectors, response_model = await embed_texts([query])
             if len(vectors) == 1 and model == response_model:
@@ -299,5 +300,5 @@ async def hybrid_search(
             # 不回显供应商请求体、密钥或错误全文。取消信号仍正常向上传递。
             pass
     return await asyncio.to_thread(
-        retrieval.search, user_id, query, vector, space, model, top_k, db_path,
+        retrieval.search, user_id, query, vector, space, model, top_k, db_path, document_ids,
     )

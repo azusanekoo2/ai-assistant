@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -108,9 +109,9 @@ class TestTraceAndEndToEndSSE(unittest.TestCase):
                 round_idx=1, latency_ms=120.5, prompt_tokens=1000, completion_tokens=50, cached_tokens=800, tool_names=[]
             )
             db.add_message(
-                sess["id"], "assistant", "ok", prompt_tokens=1000, completion_tokens=50, trace=tracer.snapshot(), db_path=db_path
+                sess["id"], "assistant", "ok", prompt_tokens=1000, completion_tokens=50, trace=tracer.snapshot(), db_path=db_path, user_id=user["id"]
             )
-            msgs = db.get_messages(sess["id"], db_path=db_path)
+            msgs = db.get_messages(sess["id"], db_path=db_path, user_id=user["id"])
             self.assertEqual(msgs[0]["trace"]["model"], "deepseek-flash")
             self.assertAlmostEqual(msgs[0]["trace"]["cache_hit_rate"], 0.8, places=4)
 
@@ -118,8 +119,8 @@ class TestTraceAndEndToEndSSE(unittest.TestCase):
         async def _run():
             with tempfile.TemporaryDirectory() as tmp:
                 db_path = Path(tmp) / "sse.db"
-                old_env = db.os.environ.get("DB_PATH")
-                db.os.environ["DB_PATH"] = str(db_path)
+                old_env = os.environ.get("DB_PATH")
+                os.environ["DB_PATH"] = str(db_path)
                 mcp = WebMCPManager()
                 approvals = ApprovalManager(default_timeout_sec=5.0)
                 try:
@@ -206,16 +207,16 @@ class TestTraceAndEndToEndSSE(unittest.TestCase):
                     self.assertTrue(any("approval_request" in e for e in events))
                     self.assertTrue(any(e.get("approval_result", {}).get("approved") is True for e in events))
                     self.assertTrue(any("42" in e.get("content", "") for e in events))
-                    saved = db.get_messages(sess["id"])
+                    saved = db.get_messages(sess["id"], user_id=user["id"])
                     self.assertEqual(len(saved), 1)
                     self.assertEqual(saved[0]["trace"]["tool_count"], 1)
                     self.assertEqual(saved[0]["trace"]["steps"][1]["approval"], "approved")
                 finally:
                     mcp.shutdown()
                     if old_env is None:
-                        db.os.environ.pop("DB_PATH", None)
+                        os.environ.pop("DB_PATH", None)
                     else:
-                        db.os.environ["DB_PATH"] = old_env
+                        os.environ["DB_PATH"] = old_env
 
         asyncio.run(_run())
 

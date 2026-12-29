@@ -46,6 +46,7 @@ async def generate_chat_sse(
     updated_session: dict,
     llm_messages: list[dict],
     active_tools: list[dict],
+    document_ids: list[str] | None = None,
     approvals: ApprovalManager = approval_manager,
     mcp: WebMCPManager = mcp_manager,
 ) -> AsyncGenerator[str, None]:
@@ -57,9 +58,9 @@ async def generate_chat_sse(
     saved_assistant = False
     pending_approval_id: str | None = None
 
-    mcp_schemas = mcp.get_openai_schemas()
+    mcp_schemas = mcp.get_openai_schemas() if document_ids is None else []
     all_tools = active_tools + mcp_schemas
-    mcp_suffix = _build_mcp_prompt_suffix(mcp)
+    mcp_suffix = _build_mcp_prompt_suffix(mcp) if document_ids is None else ""
     if mcp_suffix and llm_messages and llm_messages[0].get("role") == "system":
         llm_messages = [
             {"role": "system", "content": llm_messages[0]["content"] + mcp_suffix},
@@ -85,6 +86,7 @@ async def generate_chat_sse(
                 session_id,
                 "assistant",
                 full_reply or "（已停止生成）",
+                user_id=user_id,
                 sources=get_top_sources() if sources_map else None,
                 prompt_tokens=tracer.prompt_tokens,
                 completion_tokens=tracer.completion_tokens,
@@ -179,19 +181,21 @@ async def generate_chat_sse(
                 detail = ""
                 try:
                     parsed_args = json.loads(raw_args) if raw_args.strip() else {}
+                    if not isinstance(parsed_args, dict):
+                        parsed_args = {}
                     detail = str(
                         parsed_args.get("query")
                         or parsed_args.get("url")
                         or parsed_args.get("expression")
                         or parsed_args.get("target_tz")
-                        or parsed_args.get("text", "")[:40]
+                        or str(parsed_args.get("text", ""))[:40]
                         or ""
                     ).strip()
                 except json.JSONDecodeError:
                     pass
 
                 approval_status: str | None = None
-                is_mcp = mcp.has_tool(fn_name)
+                is_mcp = document_ids is None and mcp.has_tool(fn_name)
                 t0_tool = time.perf_counter()
 
                 # 外部/MCP 工具强制走网页端 Human-in-the-Loop 审批流
@@ -233,6 +237,7 @@ async def generate_chat_sse(
                             user_id=user_id,
                             fn_name=fn_name,
                             raw_args=raw_args,
+                            document_ids=document_ids,
                         )
                 except Exception as tool_exc:
                     tool_result = f"工具执行失败：{tool_exc}"

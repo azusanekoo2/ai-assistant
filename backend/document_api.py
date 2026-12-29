@@ -1,0 +1,115 @@
+"""个人资料库 HTTP 接口。每条路由只从登录凭证取得 user_id。"""
+
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+
+import auth
+import db
+import document_store
+import rag
+import upload_index
+
+router = APIRouter(tags=["文档资料"])
+
+
+@router.get("/api/documents", summary="获取当前用户的知识库文档列表")
+def list_documents(current_user: dict = Depends(auth.get_current_user)):
+    return {"documents": db.list_documents(user_id=current_user["id"])}
+
+
+@router.post("/api/documents", summary="上传文档并执行切块与向量化入库")
+async def upload_document(
+    file: UploadFile = File(...),
+    current_user: dict = Depends(auth.get_current_user),
+):
+    filename = file.filename or "untitled.txt"
+    raw_bytes = await file.read(rag.MAX_FILE_SIZE + 1)
+    try:
+        return await rag.ingest_document(
+            user_id=current_user["id"],
+            filename=filename,
+            raw_bytes=raw_bytes,
+        )
+    except rag.UploadBusy as exc:
+        payload = {"detail": str(exc)}
+        if exc.upload_id:
+            payload.update(status="pending", upload_id=exc.upload_id)
+        return JSONResponse(payload, status_code=409, headers=_upload_headers(pending=True))
+    except rag.InvalidEmbedding as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception:
+        # SDK 原始错误可能带密钥或请求正文。
+        raise HTTPException(status_code=502, detail="文档处理失败，请稍后重试") from None
+
+
+def _upload_headers(*, pending: bool):
+    headers = {"Cache-Control": "no-store"}
+    if pending:
+        headers["Retry-After"] = str(upload_index.RETRY_SECONDS)
+    return headers
+
+
+@router.get("/api/documents/uploads/{upload_id}", summary="查询本账号内的重复上传进度")
+def upload_status(upload_id: str, current_user: dict = Depends(auth.get_current_user)):
+    with db.get_conn() as conn:
+        result = upload_index.get_status(conn, current_user["id"], upload_id)
+    if not result:
+        raise HTTPException(status_code=404, detail="任务已结束或不存在", headers=_upload_headers(pending=False))
+    return JSONResponse(result, headers=_upload_headers(pending=result["status"] == "pending"))
+
+
+@router.delete("/api/documents/{doc_id}", summary="删除当前用户的知识库文档")
+def delete_document(
+    doc_id: str,
+    current_user: dict = Depends(auth.get_current_user),
+):
+    if not db.delete_document(doc_id=doc_id, user_id=current_user["id"]):
+        raise HTTPException(status_code=404, detail="文档不存在或已被删除")
+    return {"deleted": True, "id": doc_id}
+
+
+@router.get("/api/documents/search", summary="按文件名或原文查找资料")
+def search_documents(
+    q: str = Query(min_length=1, max_length=120),
+    limit: int = Query(default=40, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=10_000_000),
+    current_user: dict = Depends(auth.get_current_user),
+):
+    return document_store.search_documents(current_user["id"], q, limit=limit, offset=offset)
+
+
+@router.get("/api/documents/{doc_id}/chunks", summary="分页查看或搜索文档中的原文片段")
+def read_document(
+    doc_id: str,
+    page: int = Query(default=1, ge=1, le=10_000_000),
+    size: int = Query(default=6, ge=1, le=20),
+    q: str = Query(default="", max_length=120),
+    current_user: dict = Depends(auth.get_current_user),
+):
+    _, endpoint, model = rag.get_embedding_config()
+    result = document_store.read_chunks(
+        current_user["id"], doc_id, endpoint=endpoint, model=model, page=page, size=size, query=q,
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="文档不存在或已被删除")
+    return result
+
+
+class RenameDocument(BaseModel):
+    filename: str = Field(min_length=1, max_length=180)
+
+
+@router.patch("/api/documents/{doc_id}", summary="修改资料名称，保留原文与向量")
+def rename_document(
+    doc_id: str, req: RenameDocument, current_user: dict = Depends(auth.get_current_user),
+):
+    try:
+        renamed = document_store.rename_document(current_user["id"], doc_id, req.filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    if not renamed:
+        raise HTTPException(status_code=404, detail="文档不存在或已被删除")
+    return renamed

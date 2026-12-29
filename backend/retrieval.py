@@ -6,6 +6,7 @@ import re
 
 import numpy as np
 
+from document_store import scope_clause
 from storage import get_conn
 
 RRF_K = 60
@@ -113,15 +114,16 @@ def rank_chunks_hybrid(query, query_vector, all_chunks, top_k=4):
     return results
 
 
-def search(user_id, query, query_vector, space, model, top_k, db_path=None):
+def search(user_id, query, query_vector, space, model, top_k, db_path=None, document_ids=None):
     """一次读快照内流式打分并回查 Top-K。网络等待发生在事务外。"""
     with get_conn(db_path) as conn:
         conn.execute("BEGIN")
         # 先筛选本人的文档 ID，再按 (doc_id, chunk_index) 索引读取。
         # 直接把 BLOB 加入 JOIN ... ORDER BY 会让 SQLite 为大文档建立临时排序表。
         cursor = conn.execute(
-            """WITH owned AS (
-                   SELECT id, embedding_space, embedding_model FROM documents WHERE user_id = ?
+            f"""WITH owned AS (
+                   SELECT id, embedding_space, embedding_model FROM documents d
+                   WHERE d.user_id = ?{scope_clause(document_ids)}
                )
                SELECT c.id, c.content,
                       CASE WHEN c.doc_id IN (
@@ -129,7 +131,7 @@ def search(user_id, query, query_vector, space, model, top_k, db_path=None):
                       ) THEN c.embedding END
                FROM doc_chunks c WHERE c.doc_id IN (SELECT id FROM owned)
                ORDER BY c.doc_id, c.chunk_index""",
-            (user_id, space if query_vector is not None else None, model),
+            (user_id, *(document_ids or []), space if query_vector is not None else None, model),
         )
         hits = _rank(query, query_vector, cursor, top_k)
         if not hits:
@@ -138,8 +140,8 @@ def search(user_id, query, query_vector, space, model, top_k, db_path=None):
         rows = conn.execute(
             f"""SELECT c.id, d.id AS doc_id, d.filename, c.chunk_index, c.content
                 FROM documents d JOIN doc_chunks c ON d.id = c.doc_id
-                WHERE d.user_id = ? AND c.id IN ({placeholders})""",
-            (user_id, *(key for key, _ in hits)),
+                WHERE d.user_id = ?{scope_clause(document_ids)} AND c.id IN ({placeholders})""",
+            (user_id, *(document_ids or []), *(key for key, _ in hits)),
         )
         sources = {row["id"]: dict(row) for row in rows}
         for source in sources.values():

@@ -70,22 +70,16 @@ def create_document_with_chunks(
     }
 
 
-def list_documents(
-    user_id: str,
-    db_path: Path | None = None,
-) -> list[dict]:
-    """查询指定用户在知识库中已上传的全部文档（按上传时间倒序）。"""
+def list_documents(user_id: str, db_path: Path | None = None, *, document_ids=None) -> list[dict]:
+    """按上传时间倒序获取指定账户内的文档。"""
     with get_conn(db_path) as conn:
         rows = conn.execute(
-            """
-            SELECT id, user_id, filename, file_size, chunk_count, embedding_model, created_at
-            FROM documents
-            WHERE user_id = ?
-            ORDER BY created_at DESC
-            """,
-            (user_id,),
-        ).fetchall()
-    return [dict(row) for row in rows]
+            """SELECT id, user_id, filename, file_size, chunk_count, embedding_model, created_at
+               FROM documents d WHERE d.user_id = ?""" + scope_clause(document_ids) +
+            " ORDER BY created_at DESC, id DESC",
+            (user_id, *(document_ids or [])),
+        )
+        return [dict(row) for row in rows]
 
 
 def delete_document(
@@ -95,6 +89,11 @@ def delete_document(
 ) -> bool:
     """删除指定用户的文档（外键级联自动清空 doc_chunks 中对应的切片与向量）。"""
     with get_conn(db_path) as conn:
+        # 阶段 3 旧表可能没有声明外键，显式按所有权清理，和文档删除同事务。
+        conn.execute(
+            "DELETE FROM doc_chunks WHERE doc_id IN (SELECT id FROM documents WHERE id = ? AND user_id = ?)",
+            (doc_id, user_id),
+        )
         cursor = conn.execute(
             "DELETE FROM documents WHERE id = ? AND user_id = ?",
             (doc_id, user_id),
@@ -128,13 +127,13 @@ def get_all_chunks(
     return [dict(row) for row in rows]
 
 
-def restore_legacy_spaces(conn, user_id: str, endpoint: str, model: str) -> None:
+def restore_legacy_spaces(conn, user_id: str, endpoint: str, model: str, document_ids=None) -> None:
     """原去重版只存指纹。以本账号有序切片重算并匹配后，才补记来源，不触发模型。"""
     rows = conn.execute(
         """SELECT d.id, u.fingerprint FROM documents d
            JOIN document_uploads u ON u.doc_id = d.id AND u.user_id = d.user_id
-           WHERE d.user_id = ? AND d.embedding_space IS NULL AND d.embedding_model = ?""",
-        (user_id, model),
+           WHERE d.user_id = ? AND d.embedding_space IS NULL AND d.embedding_model = ?""" + scope_clause(document_ids),
+        (user_id, model, *(document_ids or [])),
     ).fetchall()
     for row in rows:
         contents = conn.execute(
@@ -150,11 +149,115 @@ def restore_legacy_spaces(conn, user_id: str, endpoint: str, model: str) -> None
             )
 
 
-def has_vectors(user_id, endpoint, model, db_path=None):
+def has_vectors(user_id, endpoint, model, db_path=None, document_ids=None):
     with get_conn(db_path) as conn:
-        restore_legacy_spaces(conn, user_id, endpoint, model)
+        restore_legacy_spaces(conn, user_id, endpoint, model, document_ids)
         return bool(conn.execute(
-            """SELECT 1 FROM documents
-               WHERE user_id = ? AND embedding_space = ? AND embedding_model = ? LIMIT 1""",
-            (user_id, upload_index.space_id(endpoint, model), model),
+            """SELECT 1 FROM documents d
+               WHERE user_id = ? AND embedding_space = ? AND embedding_model = ?"""
+            + scope_clause(document_ids) + " LIMIT 1",
+            (user_id, upload_index.space_id(endpoint, model), model, *(document_ids or [])),
         ).fetchone())
+
+
+def search_documents(user_id, query, *, limit=40, offset=0, db_path=None):
+    """在自己的文档名和原文中按字面搜索。每份文档最多返回第一个匹配片段的短摘录。"""
+    term = query.strip()
+    if not term:
+        return {"documents": [], "has_more": False}
+    with get_conn(db_path) as conn:
+        rows = conn.execute(
+            """SELECT d.id, d.filename, d.file_size, d.chunk_count, d.embedding_model, d.created_at,
+                      m.chunk_index, m.content, instr(lower(m.content), lower(:term)) AS position
+               FROM documents d
+               LEFT JOIN doc_chunks m ON m.id = (
+                   SELECT c.id FROM doc_chunks c
+                   WHERE c.doc_id = d.id AND instr(lower(c.content), lower(:term)) > 0
+                   ORDER BY c.chunk_index LIMIT 1
+               )
+               WHERE d.user_id = :uid
+                 AND (instr(lower(d.filename), lower(:term)) > 0 OR m.id IS NOT NULL)
+               ORDER BY d.created_at DESC, d.id DESC LIMIT :limit OFFSET :offset""",
+            {"uid": user_id, "term": term, "limit": limit + 1, "offset": offset},
+        ).fetchall()
+    docs = []
+    for row in rows[:limit]:
+        doc = dict(row)
+        content = doc.pop("content")
+        position = doc.pop("position")
+        if content:
+            start = max(0, position - 41)
+            end = min(len(content), position + len(term) + 62)
+            doc["excerpt"] = ("…" if start else "") + content[start:end] + ("…" if end < len(content) else "")
+        docs.append(doc)
+    return {"documents": docs, "has_more": len(rows) > limit}
+
+
+def read_chunks(user_id, doc_id, *, endpoint, model, page=1, size=6, query="", db_path=None):
+    """在同一快照下返回元信息和有界的纯文本页。切片编号始终沿用原始引用编号。"""
+    query = query.strip()
+    with get_conn(db_path) as conn:
+        restore_legacy_spaces(conn, user_id, endpoint, model, [doc_id])
+        if not conn.in_transaction:
+            conn.execute("BEGIN")
+        row = conn.execute(
+            """SELECT id, filename, file_size, chunk_count, embedding_model, created_at,
+                      embedding_space FROM documents WHERE user_id = ? AND id = ?""",
+            (user_id, doc_id),
+        ).fetchone()
+        if not row:
+            return None
+        doc = dict(row)
+        space = doc.pop("embedding_space")
+        doc["index_compatible"] = space == upload_index.space_id(endpoint, model) and doc["embedding_model"] == model
+        where = """FROM doc_chunks c JOIN documents d ON d.id = c.doc_id
+                   WHERE d.user_id = ? AND d.id = ?"""
+        params = [user_id, doc_id]
+        if query:
+            where += " AND instr(lower(c.content), lower(?)) > 0"
+            params.append(query)
+        total = conn.execute("SELECT count(*) " + where, params).fetchone()[0]
+        rows = conn.execute(
+            "SELECT c.chunk_index, c.content " + where + " ORDER BY c.chunk_index LIMIT ? OFFSET ?",
+            (*params, size, (page - 1) * size),
+        )
+        return {
+            "document": doc, "chunks": [dict(r) for r in rows],
+            "total": total, "page": page, "size": size,
+        }
+
+
+def rename_document(user_id, doc_id, filename, db_path=None):
+    """仅更新展示名称。文档 ID、原索引和旧对话中的引用快照保持不变。"""
+    with get_conn(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        original = conn.execute(
+            "SELECT filename FROM documents WHERE user_id = ? AND id = ?", (user_id, doc_id)
+        ).fetchone()
+        if not original:
+            return None
+        filename = filename.strip()
+        if (not filename or len(filename) > 180 or "/" in filename or "\\" in filename
+                or any(not char.isprintable() for char in filename)):
+            raise ValueError("请输入不含路径或控制字符的文件名，最长 180 字")
+        suffix = Path(original["filename"]).suffix.lower()
+        if Path(filename).suffix.lower() != suffix or not Path(filename).stem.strip(". "):
+            raise ValueError("请保留原文件扩展名并填写名称")
+        conn.execute(
+            "UPDATE documents SET filename = ? WHERE user_id = ? AND id = ?", (filename, user_id, doc_id)
+        )
+        return {"id": doc_id, "filename": filename}
+
+
+def scope_clause(document_ids):
+    """仅供使用 d 别名的查询追加参数化范围。空选择绝不隐式扩大为全库。"""
+    if document_ids is None:
+        return ""
+    if not document_ids:
+        return " AND 0"
+    return " AND d.id IN (" + ",".join("?" for _ in document_ids) + ")"
+
+
+def has_documents(user_id, db_path=None):
+    with get_conn(db_path) as conn:
+        return bool(conn.execute("SELECT 1 FROM documents WHERE user_id = ? LIMIT 1", (user_id,)).fetchone())

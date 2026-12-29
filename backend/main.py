@@ -1,15 +1,16 @@
 """个人 AI 知识助手 FastAPI 入口：认证、会话、知识库、流式多工具对话与静态前端托管。"""
 
 from contextlib import asynccontextmanager
+from typing import Annotated
 import os
 import sqlite3
 from pathlib import Path
 
 import uvicorn
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, File, HTTPException, UploadFile, status
+from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
@@ -21,7 +22,8 @@ import chat_stream
 import db
 from mcp_bridge import mcp_manager
 import rag
-import upload_index
+import document_api
+import document_store
 
 # 重新导出供 evals / tests 兼容引用
 MAX_TOOL_ROUNDS = agent.MAX_TOOL_ROUNDS
@@ -36,6 +38,7 @@ db.init_db()
 
 MAX_HISTORY_MESSAGES = 20
 MAX_DISPLAY_SOURCES = 6
+MAX_SELECTED_DOCUMENTS = 10
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -80,6 +83,9 @@ class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1)
     session_id: str | None = Field(default=None)
     mode: str = Field(default="fast")
+    document_ids: list[Annotated[str, Field(min_length=1, max_length=128)]] | None = Field(
+        default=None, min_length=1, max_length=MAX_SELECTED_DOCUMENTS
+    )
 
 
 class ApprovalDecisionRequest(BaseModel):
@@ -119,6 +125,7 @@ async def health_check():
         "deep_model": deep_model,
         "embedding_configured": rag.is_embedding_configured(),
         "embedding_model": embedding_model,
+        "max_selected_documents": MAX_SELECTED_DOCUMENTS,
         "mcp_tools_count": len(mcp_manager.list_tools_info()),
     }
 
@@ -127,7 +134,7 @@ async def health_check():
 
 
 @app.post("/api/auth/register", summary="注册新账号并签发 JWT")
-async def register(req: AuthRequest):
+def register(req: AuthRequest):
     try:
         username = auth.validate_username(req.username)
         password = auth.validate_password(req.password)
@@ -154,7 +161,7 @@ async def register(req: AuthRequest):
 
 
 @app.post("/api/auth/login", summary="账号密码登录并签发 JWT")
-async def login(req: AuthRequest):
+def login(req: AuthRequest):
     user_record = db.get_user_by_username(req.username)
     if not user_record or not auth.verify_password(
         req.password, user_record["password_hash"]
@@ -182,7 +189,7 @@ async def login(req: AuthRequest):
 
 
 @app.get("/api/auth/me", summary="获取当前用户信息与累计 Token 消耗")
-async def get_me(current_user: dict = Depends(auth.get_current_user)):
+def get_me(current_user: dict = Depends(auth.get_current_user)):
     return {"user": current_user, "usage": db.get_user_usage(current_user["id"])}
 
 
@@ -190,7 +197,7 @@ async def get_me(current_user: dict = Depends(auth.get_current_user)):
 
 
 @app.get("/api/sessions", summary="获取或搜索当前用户的历史会话列表")
-async def list_sessions(
+def list_sessions(
     q: str = "",
     current_user: dict = Depends(auth.get_current_user),
 ):
@@ -201,7 +208,7 @@ async def list_sessions(
 
 
 @app.delete("/api/sessions/{session_id}", summary="删除当前用户的指定会话")
-async def delete_session(
+def delete_session(
     session_id: str,
     current_user: dict = Depends(auth.get_current_user),
 ):
@@ -211,72 +218,17 @@ async def delete_session(
 
 
 @app.get("/api/sessions/{session_id}/messages", summary="获取当前用户指定会话的历史消息")
-async def get_session_messages(
+def get_session_messages(
     session_id: str,
     current_user: dict = Depends(auth.get_current_user),
 ):
     session = db.get_session(session_id=session_id, user_id=current_user["id"])
     if not session:
         raise HTTPException(status_code=404, detail="会话不存在")
-    return {"session": session, "messages": db.get_messages(session_id)}
+    return {"session": session, "messages": db.get_messages(session_id, user_id=current_user["id"])}
 
 
-@app.get("/api/documents", summary="获取当前用户的知识库文档列表")
-async def list_documents(current_user: dict = Depends(auth.get_current_user)):
-    return {"documents": db.list_documents(user_id=current_user["id"])}
-
-
-@app.post("/api/documents", summary="上传文档并执行切块与向量化入库")
-async def upload_document(
-    file: UploadFile = File(...),
-    current_user: dict = Depends(auth.get_current_user),
-):
-    filename = file.filename or "untitled.txt"
-    raw_bytes = await file.read(rag.MAX_FILE_SIZE + 1)
-    try:
-        return await rag.ingest_document(
-            user_id=current_user["id"],
-            filename=filename,
-            raw_bytes=raw_bytes,
-        )
-    except rag.UploadBusy as exc:
-        payload = {"detail": str(exc)}
-        if exc.upload_id:
-            payload.update(status="pending", upload_id=exc.upload_id)
-        return JSONResponse(payload, status_code=409, headers=_upload_headers(pending=True))
-    except rag.InvalidEmbedding as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from None
-    except (ValueError, RuntimeError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    except Exception:
-        # SDK 原始错误可能带密钥或请求正文。
-        raise HTTPException(status_code=502, detail="文档处理失败，请稍后重试") from None
-
-
-def _upload_headers(*, pending: bool):
-    headers = {"Cache-Control": "no-store"}
-    if pending:
-        headers["Retry-After"] = str(upload_index.RETRY_SECONDS)
-    return headers
-
-
-@app.get("/api/documents/uploads/{upload_id}", summary="查询本账号内的重复上传进度")
-def upload_status(upload_id: str, current_user: dict = Depends(auth.get_current_user)):
-    with db.get_conn() as conn:
-        result = upload_index.get_status(conn, current_user["id"], upload_id)
-    if not result:
-        raise HTTPException(status_code=404, detail="任务已结束或不存在", headers=_upload_headers(pending=False))
-    return JSONResponse(result, headers=_upload_headers(pending=result["status"] == "pending"))
-
-
-@app.delete("/api/documents/{doc_id}", summary="删除当前用户的知识库文档")
-async def delete_document(
-    doc_id: str,
-    current_user: dict = Depends(auth.get_current_user),
-):
-    if not db.delete_document(doc_id=doc_id, user_id=current_user["id"]):
-        raise HTTPException(status_code=404, detail="文档不存在或已被删除")
-    return {"deleted": True, "id": doc_id}
+app.include_router(document_api.router)
 
 
 # ==================== MCP 目录与网页审批接口 ====================
@@ -319,24 +271,42 @@ async def chat_stream_endpoint(
     if not user_message:
         raise HTTPException(status_code=400, detail="消息内容不能为空白字符")
 
-    client, default_model = get_deepseek_client()
-    model, mode = chat_stream.resolve_chat_model(req.mode, default_model)
+    document_ids = list(dict.fromkeys(req.document_ids)) if req.document_ids is not None else None
+    scope = []
+    if document_ids is not None:
+        docs = db.list_documents(user_id, document_ids=document_ids)
+        if len(docs) != len(document_ids):
+            # 不暴露哪一个 ID 属于其他用户，也不在选择失效时回退到全库。
+            raise HTTPException(status_code=404, detail="所选资料不可用，请重新选择")
+        scope = [{"id": d["id"], "filename": d["filename"]} for d in docs]
 
+    session = None
     if req.session_id:
         session = db.get_session(session_id=req.session_id, user_id=user_id)
         if not session:
             raise HTTPException(status_code=404, detail="指定的会话不存在")
-    else:
+    client, default_model = get_deepseek_client()
+    model, mode = chat_stream.resolve_chat_model(req.mode, default_model)
+
+    if not session:
         session = db.create_session(user_id=user_id)
-
     session_id = session["id"]
-    db.add_message(session_id, "user", user_message)
+    saved = db.add_message(session_id, "user", user_message, user_id=user_id, document_scope=scope)
     updated_session = db.get_session(session_id=session_id, user_id=user_id)
-    history = db.get_messages(session_id, limit=MAX_HISTORY_MESSAGES)
+    if not saved or not updated_session:
+        raise HTTPException(status_code=404, detail="指定的会话不存在")
+    history = db.get_messages(session_id, limit=MAX_HISTORY_MESSAGES, user_id=user_id)
 
-    has_docs = len(db.list_documents(user_id=user_id)) > 0
-    active_tools = (RAG_TOOLS + WEB_TOOLS) if has_docs else WEB_TOOLS
-    system_prompt = RAG_SYSTEM_PROMPT if has_docs else BASE_SYSTEM_PROMPT
+    if document_ids is not None:
+        active_tools = RAG_TOOLS
+        system_prompt = agent.SCOPED_SYSTEM_PROMPT
+        history = agent.scoped_history(history, document_ids)
+    elif document_store.has_documents(user_id):
+        active_tools = RAG_TOOLS + WEB_TOOLS
+        system_prompt = RAG_SYSTEM_PROMPT
+    else:
+        active_tools = WEB_TOOLS
+        system_prompt = BASE_SYSTEM_PROMPT
 
     llm_messages: list[dict] = [{"role": "system", "content": system_prompt}] + [
         {"role": msg["role"], "content": msg["content"]} for msg in history
@@ -352,6 +322,7 @@ async def chat_stream_endpoint(
             updated_session=updated_session,
             llm_messages=llm_messages,
             active_tools=active_tools,
+            document_ids=document_ids,
         ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},

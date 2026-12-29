@@ -1,7 +1,6 @@
 """SQLite 表结构迁移、用户和会话存储。"""
 
 import json
-import os  # 兼容原有 db.os.environ 的测试入口
 from pathlib import Path
 import sqlite3
 import uuid
@@ -53,6 +52,7 @@ def init_db(db_path: Path | None = None) -> None:
                 content TEXT NOT NULL,
                 sources_json TEXT,
                 trace_json TEXT,
+                scope_json TEXT,
                 prompt_tokens INTEGER NOT NULL DEFAULT 0,
                 completion_tokens INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
@@ -106,6 +106,8 @@ def init_db(db_path: Path | None = None) -> None:
             conn.execute("ALTER TABLE messages ADD COLUMN sources_json TEXT")
         if "trace_json" not in msg_cols:
             conn.execute("ALTER TABLE messages ADD COLUMN trace_json TEXT")
+        if "scope_json" not in msg_cols:
+            conn.execute("ALTER TABLE messages ADD COLUMN scope_json TEXT")
         if "prompt_tokens" not in msg_cols:
             conn.execute(
                 "ALTER TABLE messages ADD COLUMN prompt_tokens INTEGER NOT NULL DEFAULT 0"
@@ -278,31 +280,14 @@ def search_sessions(
     return [dict(row) for row in rows]
 
 
-def get_session(
-    session_id: str,
-    user_id: str | None = None,
-    db_path: Path | None = None,
-) -> dict | None:
-    """查询单条会话；传入 user_id 时强制校验归属权，防止越权访问他人会话。"""
+def get_session(session_id: str, user_id: str, db_path: Path | None = None) -> dict | None:
+    """读取指定用户的单条会话。"""
     with get_conn(db_path) as conn:
-        if user_id is not None:
-            row = conn.execute(
-                """
-                SELECT id, user_id, title, created_at, updated_at
-                FROM sessions
-                WHERE id = ? AND user_id = ?
-                """,
-                (session_id, user_id),
-            ).fetchone()
-        else:
-            row = conn.execute(
-                """
-                SELECT id, user_id, title, created_at, updated_at
-                FROM sessions
-                WHERE id = ?
-                """,
-                (session_id,),
-            ).fetchone()
+        row = conn.execute(
+            """SELECT id, user_id, title, created_at, updated_at
+               FROM sessions WHERE id = ? AND user_id = ?""",
+            (session_id, user_id),
+        ).fetchone()
     return dict(row) if row else None
 
 
@@ -313,6 +298,10 @@ def delete_session(
 ) -> bool:
     """删除指定用户的会话（外键级联自动清空其下所有消息）。"""
     with get_conn(db_path) as conn:
+        conn.execute(
+            "DELETE FROM messages WHERE session_id IN (SELECT id FROM sessions WHERE id = ? AND user_id = ?)",
+            (session_id, user_id),
+        )
         cursor = conn.execute(
             "DELETE FROM sessions WHERE id = ? AND user_id = ?",
             (session_id, user_id),
@@ -329,7 +318,10 @@ def add_message(
     completion_tokens: int = 0,
     trace: dict | None = None,
     db_path: Path | None = None,
-) -> dict:
+    *,
+    user_id: str,
+    document_scope: list[dict] | None = None,
+) -> dict | None:
     """写入一条消息并更新会话活跃时间（首条用户消息自动生成会话标题）。"""
     now = _now_iso()
     sources_json = json.dumps(sources, ensure_ascii=False) if sources else None
@@ -337,44 +329,35 @@ def add_message(
     safe_prompt = max(0, int(prompt_tokens or 0))
     safe_completion = max(0, int(completion_tokens or 0))
 
+    scope_json = json.dumps(document_scope, ensure_ascii=False) if document_scope else None
     with get_conn(db_path) as conn:
         cursor = conn.execute(
-            """
-            INSERT INTO messages (
-                session_id, role, content, sources_json, trace_json,
-                prompt_tokens, completion_tokens, created_at
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                session_id,
-                role,
-                content,
-                sources_json,
-                trace_json,
-                safe_prompt,
-                safe_completion,
-                now,
-            ),
+            """INSERT INTO messages (
+                   session_id, role, content, sources_json, trace_json, scope_json,
+                   prompt_tokens, completion_tokens, created_at
+               )
+               SELECT id, ?, ?, ?, ?, ?, ?, ?, ? FROM sessions WHERE id = ? AND user_id = ?""",
+            (role, content, sources_json, trace_json, scope_json, safe_prompt, safe_completion,
+             now, session_id, user_id),
         )
+        # 会话可能在模型流式回复期间被删除，不向孤立或不属于本人的会话写入。
+        if not cursor.rowcount:
+            return None
         message_id = cursor.lastrowid
-
+        title = None
         if role == "user":
-            count_row = conn.execute(
-                "SELECT COUNT(*) AS cnt FROM messages WHERE session_id = ? AND role = 'user'",
-                (session_id,),
+            earlier = conn.execute(
+                """SELECT 1 FROM messages m JOIN sessions s ON s.id = m.session_id
+                   WHERE s.user_id = ? AND s.id = ? AND m.role = 'user' AND m.id < ? LIMIT 1""",
+                (user_id, session_id, message_id),
             ).fetchone()
-            if count_row["cnt"] == 1:
+            if not earlier:
                 clean = " ".join(content.strip().split())
-                new_title = clean[:20] + ("..." if len(clean) > 20 else "")
-                conn.execute(
-                    "UPDATE sessions SET title = ?, updated_at = ? WHERE id = ?",
-                    (new_title or "新对话", now, session_id),
-                )
-            else:
-                conn.execute("UPDATE sessions SET updated_at = ? WHERE id = ?", (now, session_id))
-        else:
-            conn.execute("UPDATE sessions SET updated_at = ? WHERE id = ?", (now, session_id))
+                title = (clean[:20] + ("..." if len(clean) > 20 else "")) or "新对话"
+        conn.execute(
+            "UPDATE sessions SET title = COALESCE(?, title), updated_at = ? WHERE id = ? AND user_id = ?",
+            (title, now, session_id, user_id),
+        )
 
     return {
         "id": message_id,
@@ -382,6 +365,7 @@ def add_message(
         "role": role,
         "content": content,
         "sources": sources or [],
+        "document_scope": document_scope or [],
         "trace": trace,
         "prompt_tokens": safe_prompt,
         "completion_tokens": safe_completion,
@@ -403,12 +387,17 @@ def _row_to_message(row: sqlite3.Row) -> dict:
             trace = json.loads(row["trace_json"])
         except json.JSONDecodeError:
             trace = None
+    try:
+        document_scope = json.loads(row["scope_json"] or "[]")
+    except json.JSONDecodeError:
+        document_scope = []
     return {
         "id": row["id"],
         "session_id": row["session_id"],
         "role": row["role"],
         "content": row["content"],
         "sources": sources,
+        "document_scope": document_scope,
         "trace": trace,
         "prompt_tokens": int(row["prompt_tokens"] or 0),
         "completion_tokens": int(row["completion_tokens"] or 0),
@@ -420,20 +409,18 @@ def get_messages(
     session_id: str,
     limit: int | None = None,
     db_path: Path | None = None,
+    *,
+    user_id: str,
 ) -> list[dict]:
-    """查询指定会话的历史消息（按时间正序）。"""
-    cols = "id, session_id, role, content, sources_json, trace_json, prompt_tokens, completion_tokens, created_at"
+    """只读取本人会话，按时间正序返回最近 limit 条。"""
+    sql = """SELECT m.* FROM messages m JOIN sessions s ON s.id = m.session_id
+             WHERE s.user_id = ? AND s.id = ?"""
     with get_conn(db_path) as conn:
         if limit is None:
-            rows = conn.execute(
-                f"SELECT {cols} FROM messages WHERE session_id = ? ORDER BY id ASC",
-                (session_id,),
-            ).fetchall()
+            rows = conn.execute(sql + " ORDER BY m.id ASC", (user_id, session_id))
             return [_row_to_message(row) for row in rows]
-
         rows = conn.execute(
-            f"SELECT {cols} FROM messages WHERE session_id = ? ORDER BY id DESC LIMIT ?",
-            (session_id, limit),
+            sql + " ORDER BY m.id DESC LIMIT ?", (user_id, session_id, limit),
         ).fetchall()
         return [_row_to_message(row) for row in reversed(rows)]
 
