@@ -25,7 +25,11 @@ class OfflineChat:
 
     async def create(self, **kwargs):
         self.requests.append({**kwargs, "messages": list(kwargs["messages"])})
-        if kwargs["messages"][-1]["role"] == "tool":
+        if "tools" not in kwargs:
+            payload = json.loads(kwargs["messages"][-1]["content"])
+            indices = "、".join(str(e["chunk_index"]) for e in payload["excerpts"])
+            delta = NS(tool_calls=None, content="根据选定原文作答，已读取片段 " + indices + "。")
+        elif kwargs["messages"][-1]["role"] == "tool":
             delta = NS(tool_calls=None, content="请核对值班手册。\n\n```python\nprint(42)\n```")
         else:
             args = {"query": self.query}

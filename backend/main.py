@@ -26,6 +26,8 @@ from mcp_bridge import mcp_manager
 import rag
 import document_api
 import document_store
+import document_focus
+from document_focus import Focus, MAX_SELECTED_DOCUMENTS
 
 # 重新导出供 evals / tests 兼容引用
 MAX_TOOL_ROUNDS = agent.MAX_TOOL_ROUNDS
@@ -39,8 +41,6 @@ load_dotenv(dotenv_path=ENV_PATH)
 db.init_db()
 
 MAX_HISTORY_MESSAGES = 20
-MAX_DISPLAY_SOURCES = 6
-MAX_SELECTED_DOCUMENTS = 10
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -85,6 +85,7 @@ class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1)
     session_id: str | None = Field(default=None)
     mode: str = Field(default="fast")
+    document_focus: Focus | None = None
     document_ids: list[Annotated[str, Field(min_length=1, max_length=128)]] | None = Field(
         default=None, min_length=1, max_length=MAX_SELECTED_DOCUMENTS
     )
@@ -129,6 +130,7 @@ async def health_check():
         "keyword_import": True,
         "embedding_model": embedding_model,
         "max_selected_documents": MAX_SELECTED_DOCUMENTS,
+        "max_focus_excerpts": document_focus.MAX_EXCERPTS,
         "mcp_tools_count": len(mcp_manager.list_tools_info()),
     }
 
@@ -276,12 +278,12 @@ async def chat_stream_endpoint(
     if not user_message:
         raise HTTPException(status_code=400, detail="消息内容不能为空白字符")
 
-    session, document_ids, scope = await anyio.to_thread.run_sync(_validate_turn, req, user_id)
+    session, document_ids, scope, excerpts = await anyio.to_thread.run_sync(_validate_turn, req, user_id)
     client, default_model = get_deepseek_client()
     try:
         model, mode = chat_stream.resolve_chat_model(req.mode, default_model)
         context = await anyio.to_thread.run_sync(
-            _save_turn, session, user_id, user_message, document_ids, scope,
+            _save_turn, session, user_id, user_message, document_ids, scope, excerpts,
         )
         events = chat_stream.generate_chat_sse(
             client=client, model=model, mode=mode, user_id=user_id, document_ids=document_ids, **context,
@@ -295,7 +297,15 @@ async def chat_stream_endpoint(
 def _validate_turn(req, user_id):
     document_ids = list(dict.fromkeys(req.document_ids)) if req.document_ids is not None else None
     scope = []
-    if document_ids is not None:
+    excerpts = None
+    if req.document_focus is not None:
+        if not document_ids or (isinstance(req.document_focus, document_focus.Chunk) and len(document_ids) != 1):
+            raise HTTPException(status_code=400, detail="概览需选择资料，指定片段仅能选择一份资料")
+        result = document_focus.read(user_id, document_ids, req.document_focus)
+        if result is None:
+            raise HTTPException(status_code=404, detail="所选资料或片段不可用，请重新选择")
+        scope, excerpts = result
+    elif document_ids is not None:
         docs = db.list_documents(user_id, document_ids=document_ids)
         if len(docs) != len(document_ids):
             # 不暴露哪一个 ID 属于其他用户，也不在选择失效时回退到全库。
@@ -307,10 +317,10 @@ def _validate_turn(req, user_id):
         session = db.get_session(session_id=req.session_id, user_id=user_id)
         if not session:
             raise HTTPException(status_code=404, detail="指定的会话不存在")
-    return session, document_ids, scope
+    return session, document_ids, scope, excerpts
 
 
-def _save_turn(session, user_id, user_message, document_ids, scope):
+def _save_turn(session, user_id, user_message, document_ids, scope, excerpts):
     if not session:
         session = db.create_session(user_id=user_id)
     session_id = session["id"]
@@ -322,7 +332,11 @@ def _save_turn(session, user_id, user_message, document_ids, scope):
     # 断开的半条回复仅供用户查看，后续对话不能把它当作完整答案。
     history = [msg for msg in history if (msg.get("trace") or {}).get("finish_status") not in ("failed", "stopped")]
 
-    if document_ids is not None:
+    if excerpts:
+        active_tools = []
+        system_prompt = document_focus.SYSTEM_PROMPT
+        history = agent.scoped_history(history, document_ids, focus=scope[0]["focus"])
+    elif document_ids is not None:
         active_tools = RAG_TOOLS
         system_prompt = agent.SCOPED_SYSTEM_PROMPT
         history = agent.scoped_history(history, document_ids)
@@ -333,11 +347,17 @@ def _save_turn(session, user_id, user_message, document_ids, scope):
         active_tools = WEB_TOOLS
         system_prompt = BASE_SYSTEM_PROMPT
 
+    if not history or history[-1]["id"] != saved["id"]:
+        # 并发删除或不完整的历史快照不可转交模型。
+        raise HTTPException(status_code=404, detail="指定的会话不存在")
     llm_messages: list[dict] = [{"role": "system", "content": system_prompt}] + [
         {"role": msg["role"], "content": msg["content"]} for msg in history
     ]
 
+    if excerpts:
+        llm_messages[-1]["content"] = document_focus.prompt(user_message, excerpts)
     return {
+        "selected_sources": excerpts,
         "session_id": session_id, "updated_session": updated_session,
         "llm_messages": llm_messages, "active_tools": active_tools,
         "parent_message_id": saved["id"],

@@ -52,6 +52,7 @@ async def generate_chat_sse(
     active_tools: list[dict],
     document_ids: list[str] | None = None,
     parent_message_id: int | None = None,
+    selected_sources: list[dict] | None = None,
     approvals: ApprovalManager = approval_manager,
     mcp: WebMCPManager = mcp_manager,
 ) -> AsyncGenerator[str, None]:
@@ -65,7 +66,7 @@ async def generate_chat_sse(
     pending_approval_id: str | None = None
 
     mcp_schemas = mcp.get_openai_schemas() if document_ids is None else []
-    all_tools = active_tools + mcp_schemas
+    all_tools = [] if selected_sources else active_tools + mcp_schemas
     mcp_suffix = _build_mcp_prompt_suffix(mcp) if document_ids is None else ""
     if mcp_suffix and llm_messages and llm_messages[0].get("role") == "system":
         llm_messages = [
@@ -74,6 +75,8 @@ async def generate_chat_sse(
         ]
 
     def get_top_sources() -> list[dict]:
+        if selected_sources:
+            return selected_sources
         doc_sources = sorted(
             (item for item in sources_map.values() if item.get("type") != "web"),
             key=lambda item: item.get("score", 0.0),
@@ -102,13 +105,16 @@ async def generate_chat_sse(
         with anyio.CancelScope(shield=True):
             await anyio.to_thread.run_sync(lambda: db.add_message(
                 session_id, "assistant", full_reply, user_id=user_id,
-                sources=get_top_sources() if sources_map else None,
+                sources=get_top_sources() or None,
                 prompt_tokens=tracer.prompt_tokens, completion_tokens=tracer.completion_tokens,
                 trace=snapshot(),
             ))
 
     try:
         yield f"data: {json.dumps({'session': updated_session}, ensure_ascii=False)}\n\n"
+
+        if selected_sources:
+            yield f"data: {json.dumps({'sources': selected_sources}, ensure_ascii=False)}\n\n"
 
         for round_idx in range(agent.MAX_TOOL_ROUNDS):
             use_tools = round_idx < agent.MAX_TOOL_ROUNDS - 1
@@ -178,6 +184,8 @@ async def generate_chat_sse(
 
             if not ordered_calls:
                 break
+            if selected_sources:
+                raise RuntimeError("unexpected tool call in excerpt-only response")
 
             assistant_msg: dict = {
                 "role": "assistant",
