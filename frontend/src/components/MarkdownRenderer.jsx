@@ -4,6 +4,30 @@ import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
 import 'highlight.js/styles/github-dark.css'
 import CopyButton from './CopyButton'
+import { externalUrl } from '../externalLinks'
+import ExternalImage from './ExternalImage'
+
+function containsImage(node) {
+  return node?.tagName === 'img' || Boolean(node?.children?.some(containsImage))
+}
+
+function MarkdownLink({ node, href, children }) {
+  const link = externalUrl(href)
+  if (!link) return <>{children}</>
+  const linkedImage = containsImage(node)
+  // 图片自己有加载按钮。将包裹它的超链接放在旁边，避免按钮触发导航。
+  return (
+    <>
+      {linkedImage && children}
+      <a
+        href={link.href} target="_blank" rel="noopener noreferrer"
+        className={`${linkedImage ? 'ml-1 inline-block max-w-full break-all text-xs' : ''} font-medium text-[#7AB7FF] underline decoration-[#7AB7FF]/40 underline-offset-3 transition-colors hover:decoration-[#7AB7FF]`}
+      >
+        {linkedImage ? ` 查看链接 · ${link.host}` : children}
+      </a>
+    </>
+  )
+}
 
 /** 递归提取 rehype-highlight 拆分后的代码纯文本，确保一键复制准确无乱码 */
 function extractPlainText(node) {
@@ -67,20 +91,8 @@ function MarkdownRenderer({ content }) {
               </code>
             )
           },
-          a: ({ href, children }) => {
-            const safeHref =
-              href && /^https?:\/\//i.test(href) ? href : undefined
-            return (
-              <a
-                href={safeHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="font-medium text-[#7AB7FF] underline decoration-[#7AB7FF]/40 underline-offset-3 transition-colors hover:decoration-[#7AB7FF]"
-              >
-                {children}
-              </a>
-            )
-          },
+          a: MarkdownLink,
+          img: ExternalImage,
           table: ({ children }) => (
             <div className="my-3.5 overflow-x-auto rounded-lg border border-[#343434]">
               <table className="w-full border-collapse text-left text-sm">

@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 
 from tests.fake_chat import OfflineChat
 from tests.browser.focus import verify_focus
+from tests.browser.markdown import verify_images
 from tests.browser.history import verify_history
 from tests.browser.streaming import verify_streaming
 from tests.browser.library import verify_library, verify_keyword, verify_semantic
@@ -298,6 +299,7 @@ def main():
             focus_tab.set_default_timeout(7500)
             try:
                 verify_focus(focus_tab, base, register, embed, capture)
+                verify_images(focus_tab, capture)
             except Exception:
                 capture(focus_tab, "failed-focus")
                 raise

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { externalUrl } from '../externalLinks'
 import { sourceMatch } from '../documentScope'
 import CopyButton from './CopyButton'
 import {
@@ -54,8 +55,7 @@ export default function SourcesCard({ sources, onRead }) {
         <div className="space-y-2 border-t border-[#2E2E2E] p-3">
           {sources.map((src, idx) => {
             if (src.type === 'web') {
-              const safeUrl =
-                src.url && /^https?:\/\//i.test(src.url) ? src.url : ''
+              const safeUrl = externalUrl(src.url)?.href
               return (
                 <div
                   key={`web-${src.url || idx}-${idx}`}
