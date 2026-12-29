@@ -68,8 +68,8 @@ async def upload_document(
         return JSONResponse(payload, status_code=409, headers=_upload_headers(pending=True))
     except rag.InvalidEmbedding as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from None
-    except (ValueError, RuntimeError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+    except (rag.DocumentError, rag.EmbeddingNotConfigured) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
     except Exception:
         # SDK 原始错误可能带密钥或请求正文。
         raise HTTPException(status_code=502, detail="文档处理失败，请稍后重试") from None

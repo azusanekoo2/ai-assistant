@@ -19,6 +19,7 @@ from pathlib import Path
 import numpy as np
 from openai import AsyncOpenAI, OpenAIError
 from pypdf import PdfReader
+from pypdf.errors import FileNotDecryptedError
 
 import db
 import document_store
@@ -28,7 +29,8 @@ import upload_index
 from vector_data import InvalidEmbedding, StagedVectors, checked_vector
 
 ALLOWED_EXTENSIONS = {".txt", ".md", ".pdf"}
-MAX_FILE_SIZE = 10 * 1024 * 1024  # 单文件上限 10 MB
+MAX_FILE_SIZE = 10 * 1024 * 1024  # 单文件上限 10 MiB
+MAX_PDF_CHARS = MAX_FILE_SIZE  # 防止压缩后的 PDF 产生远超同等纯文本的索引任务
 CHUNK_SIZE = 500
 CHUNK_OVERLAP = 80
 EMBED_BATCH_SIZE = 32  # 单次向量化请求最大条数，防止长文档超限
@@ -54,17 +56,52 @@ def is_embedding_configured() -> bool:
 # ==================== 第 1 步：文件解析 ====================
 
 
+class DocumentError(ValueError):
+    """可向上传者展示的文件校验错误。"""
+
+
+class EmbeddingNotConfigured(RuntimeError):
+    """本机未配置向量模型。"""
+
+    def __init__(self):
+        super().__init__("尚未配置有效的 EMBEDDING_API_KEY，请先配置向量模型密钥。")
+
+
+def _pdf_text(raw_bytes):
+    if b"%PDF-" not in raw_bytes:
+        raise DocumentError("无法识别 PDF 格式，请检查文件类型或重新导出")
+    try:
+        reader = PdfReader(io.BytesIO(raw_bytes))
+        pages = []
+        total = 0
+        for page in reader.pages:
+            page_text = (page.extract_text() or "").strip()
+            if page_text:
+                total += len(page_text) + (2 if pages else 0)
+                if total > MAX_PDF_CHARS:
+                    raise DocumentError("PDF 提取的文字过多，请拆分后分次上传")
+                pages.append(page_text)
+        return "\n\n".join(pages)
+    except DocumentError:
+        raise
+    except FileNotDecryptedError:
+        raise DocumentError("PDF 受密码保护，请解锁后重新上传") from None
+    except Exception:
+        # pypdf 的底层异常可能包含原始文件内容。
+        raise DocumentError("无法读取 PDF，请检查文件完整性、密码保护或重新导出") from None
+
+
 def extract_text(filename: str, raw_bytes: bytes) -> str:
     """从上传的文件字节中提取纯文本，支持 .txt / .md / .pdf。"""
     ext = Path(filename).suffix.lower()
     if ext not in ALLOWED_EXTENSIONS:
-        raise ValueError(f"暂不支持 {ext or '未知'} 格式，仅支持 .txt、.md、.pdf 文件")
+        raise DocumentError("暂不支持此格式，仅支持 .txt、.md、.pdf 文件")
 
     if not raw_bytes:
-        raise ValueError("上传的文件为空")
+        raise DocumentError("上传的文件为空")
 
     if len(raw_bytes) > MAX_FILE_SIZE:
-        raise ValueError("文件大小超过 10 MB 上限，请拆分后上传")
+        raise DocumentError("文件大小超过 10 MB 上限，请拆分后上传")
 
     if ext in {".txt", ".md"}:
         # 优先按 UTF-8（自动去除 Windows BOM 头）解码，失败则兜底中文常见的 GB18030
@@ -73,17 +110,11 @@ def extract_text(filename: str, raw_bytes: bytes) -> str:
         except UnicodeDecodeError:
             text = raw_bytes.decode("gb18030", errors="replace")
     else:
-        reader = PdfReader(io.BytesIO(raw_bytes))
-        pages = []
-        for page in reader.pages:
-            page_text = (page.extract_text() or "").strip()
-            if page_text:
-                pages.append(page_text)
-        text = "\n\n".join(pages)
+        text = _pdf_text(raw_bytes)
 
     text = text.strip()
     if not text:
-        raise ValueError("未能从文件中提取到文字（如果是 PDF，可能是纯图片扫描件）")
+        raise DocumentError("未能从文件中提取到文字（如果是 PDF，可能是纯图片扫描件）")
     return text
 
 
@@ -172,7 +203,7 @@ async def embed_texts(
     """逐批检查模型响应并压缩为 float32，避免长期持有大量 Python 浮点对象。"""
     api_key, base_url, model = get_embedding_config()
     if not is_embedding_configured():
-        raise RuntimeError("尚未配置有效的 EMBEDDING_API_KEY，请先配置向量模型密钥。")
+        raise EmbeddingNotConfigured()
 
     vectors = staging if staging is not None else []
     async with AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=60.0) as client:
@@ -318,7 +349,7 @@ async def ingest_document(
 
         if enqueue is not None:
             if not is_embedding_configured():
-                raise RuntimeError("尚未配置有效的 EMBEDDING_API_KEY，请先配置向量模型密钥。")
+                raise EmbeddingNotConfigured()
             enqueue(_background_upload, upload, chunks, filename, len(raw_bytes), db_path)
             return {"status": "pending", "upload_id": upload.upload_id,
                     "total_chunks": len(chunks), "processed_chunks": 0}
