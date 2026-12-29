@@ -1,4 +1,5 @@
 import useDocuments from './useDocuments'
+import useChatTurn from './useChatTurn'
 import useConversationHistory from './useConversationHistory'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import {
@@ -9,8 +10,6 @@ import {
   deleteSession,
   fetchCurrentUser,
   fetchSessions,
-  streamChat,
-  submitApprovalDecision,
 } from './api/chat'
 import MessageItem from './components/MessageItem'
 import Sidebar from './components/Sidebar'
@@ -44,10 +43,9 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
   )
 
   const [chatMode, setChatMode] = useState('fast')
-  const [isStreaming, setIsStreaming] = useState(false)
   const abortControllerRef = useRef(null)
   const history = useConversationHistory(initial, library, abortControllerRef, setSidebarOpen)
-  const { currentSession, input, setInput, messages, setMessages, selectSession, older } = history
+  const { currentSession, input, setInput, messages, selectSession, older } = history
   const currentSessionId = currentSession?.id ?? null
   const locked = history.state !== 'ready'
   const handleNewChat = () => history.newChat()
@@ -118,176 +116,24 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
     }
   }
 
-  const handleResolveApproval = async (approvalId, approved) => {
-    try {
-      await submitApprovalDecision(approvalId, approved)
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.pendingApproval?.approval_id === approvalId
-            ? {
-                ...m,
-                pendingApproval: {
-                  ...m.pendingApproval,
-                  status: 'resolved',
-                  approved,
-                },
-              }
-            : m,
-        ),
-      )
-    } catch {
-      // 忽略已超时或重复点击错误
-    }
+  const { streaming: isStreaming, send: handleSend, stop: handleStop, approve } = useChatTurn({
+    history, library, streamRef: abortControllerRef, mode: chatMode, onUsage: setUsage,
+    onSession: (session) => {
+      setSessionRevision((n) => n + 1)
+      upsertSessionToTop(session)
+    },
+  })
+
+  const canRestore = (msg) => !input && !isStreaming && (msg.finishStatus || msg.trace?.finish_status) &&
+    messages.some((item) => item.role === 'user' && item.id === (msg.promptId ?? msg.trace?.parent_message_id))
+
+  const restoreQuestion = (id) => {
+    const prompt = messages.find((msg) => msg.role === 'user' && msg.id === id)
+    if (!prompt || isStreaming || input) return
+    library.setScope(prompt.document_scope || [])
+    setInput(prompt.content)
+    requestAnimationFrame(() => editor.current?.focus())
   }
-
-  const handleSend = async (overrideText) => {
-    const text = (overrideText ?? input).trim()
-    if (!text || isStreaming || locked || library.missing) return
-
-    history.toBottom()
-    const userId = `u-${Date.now()}`
-    const assistantId = `a-${Date.now() + 1}`
-
-    setMessages((prev) => [
-      ...prev,
-      { id: userId, role: 'user', content: text, document_scope: library.scope },
-      {
-        id: assistantId,
-        role: 'assistant',
-        content: '',
-        sources: [],
-        trace: null,
-        pendingApproval: null,
-        toolStatus: null,
-        prompt_tokens: 0,
-        completion_tokens: 0,
-        streaming: true,
-      },
-    ])
-    setInput('')
-    setIsStreaming(true)
-
-    const controller = new AbortController()
-    abortControllerRef.current = controller
-
-    try {
-      await streamChat({
-        sessionId: currentSessionId,
-        message: text,
-        mode: chatMode,
-        documentIds: library.scope.length ? library.scope.map((d) => d.id) : undefined,
-        signal: controller.signal,
-        onSession: (session) => {
-          history.acceptSession(session)
-          setSessionRevision((n) => n + 1)
-          upsertSessionToTop(session)
-        },
-        onToolEvent: (evt) => {
-          setMessages((prev) =>
-            prev.map((msg) =>
-              msg.id === assistantId
-                ? { ...msg, toolStatus: evt.status === 'calling' ? evt : null }
-                : msg,
-            ),
-          )
-        },
-        onApprovalRequest: (req) => {
-          setMessages((prev) =>
-            prev.map((msg) =>
-              msg.id === assistantId
-                ? { ...msg, pendingApproval: { ...req, status: 'pending' } }
-                : msg,
-            ),
-          )
-        },
-        onApprovalResult: (res) => {
-          setMessages((prev) =>
-            prev.map((msg) =>
-              msg.id === assistantId && msg.pendingApproval?.approval_id === res.approval_id
-                ? {
-                    ...msg,
-                    pendingApproval: {
-                      ...msg.pendingApproval,
-                      status: 'resolved',
-                      approved: res.approved,
-                    },
-                  }
-                : msg,
-            ),
-          )
-        },
-        onTrace: (trace) => {
-          setMessages((prev) =>
-            prev.map((msg) => (msg.id === assistantId ? { ...msg, trace } : msg)),
-          )
-        },
-        onSources: (sources) => {
-          setMessages((prev) =>
-            prev.map((msg) =>
-              msg.id === assistantId ? { ...msg, sources } : msg,
-            ),
-          )
-        },
-        onUsage: (totalUsage, turnUsage) => {
-          setUsage(totalUsage)
-          if (turnUsage) {
-            setMessages((prev) =>
-              prev.map((msg) =>
-                msg.id === assistantId
-                  ? {
-                      ...msg,
-                      prompt_tokens: turnUsage.prompt_tokens || 0,
-                      completion_tokens: turnUsage.completion_tokens || 0,
-                    }
-                  : msg,
-              ),
-            )
-          }
-        },
-        onChunk: (chunk) => {
-          setMessages((prev) =>
-            prev.map((msg) =>
-              msg.id === assistantId
-                ? { ...msg, content: msg.content + chunk, toolStatus: null }
-                : msg,
-            ),
-          )
-        },
-      })
-    } catch (err) {
-      if (err.name !== 'AbortError') {
-        if (err.status === 404 && library.scope.length) {
-          library.refresh()
-          setInput((draft) => draft || text)
-        }
-        setMessages((prev) =>
-          prev.map((msg) =>
-            msg.id === assistantId
-              ? {
-                  ...msg,
-                  content: msg.content || `请求失败：${err.message}`,
-                  isError: true,
-                }
-              : msg,
-          ),
-        )
-      }
-    } finally {
-      setMessages((prev) =>
-        prev.map((msg) =>
-          msg.id === assistantId
-            ? { ...msg, streaming: false, toolStatus: null }
-            : msg,
-        ),
-      )
-      if (abortControllerRef.current === controller) {
-        setIsStreaming(false)
-        abortControllerRef.current = null
-      }
-    }
-  }
-
-  const handleStop = () => abortControllerRef.current?.abort()
 
   const applyScope = (docs) => {
     library.setScope(docs)
@@ -428,7 +274,8 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
                     key={msg.id}
                     msg={msg}
                     onReadSource={library.open}
-                    onResolveApproval={handleResolveApproval}
+                    onResolveApproval={approve}
+                    onRestore={canRestore(msg) ? restoreQuestion : null}
                   />
                 ))
               )}

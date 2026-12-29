@@ -11,7 +11,9 @@ function formatTokenCount(num) {
 }
 
 /** 单条对话消息渲染（用户右对齐胶囊 / 助手 Trace + 审批卡片 + Markdown + 引用卡片 + Token 脚标） */
-export default function MessageItem({ msg, onResolveApproval, onReadSource }) {
+export default function MessageItem({ msg, onResolveApproval, onReadSource, onRestore }) {
+  const finish = msg.finishStatus || msg.trace?.finish_status
+  const promptId = msg.promptId ?? msg.trace?.parent_message_id
   const msgTokens = (msg.prompt_tokens || 0) + (msg.completion_tokens || 0)
 
   if (msg.role === 'user') {
@@ -33,7 +35,7 @@ export default function MessageItem({ msg, onResolveApproval, onReadSource }) {
     <div data-history-message={msg.id} className="min-w-0">
       <TracePanel trace={msg.trace} streaming={msg.streaming} />
 
-      <ApprovalCard approval={msg.pendingApproval} onResolve={onResolveApproval} />
+      <ApprovalCard key={msg.pendingApproval?.approval_id} approval={msg.pendingApproval} onResolve={onResolveApproval} />
 
       {msg.toolStatus && (
         <div className="mb-2.5 flex items-center gap-2 text-xs text-[#9B9B9B]">
@@ -61,17 +63,23 @@ export default function MessageItem({ msg, onResolveApproval, onReadSource }) {
 
       <SourcesCard sources={msg.sources} onRead={onReadSource} />
 
-      {msg.isError ? (
-        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
-          {msg.content}
-        </div>
-      ) : (
+      {msg.content && (
         <div className="min-w-0">
           <Suspense fallback={<p className="whitespace-pre-wrap break-words text-[15px]">{msg.content}</p>}>
             <MarkdownRenderer content={msg.content} />
           </Suspense>
-          {msg.streaming && !msg.toolStatus && (
-            <span className="typing-cursor" />
+        </div>
+      )}
+      {msg.streaming && !msg.toolStatus && msg.pendingApproval?.status !== 'pending' && (
+        <span className="typing-cursor" />
+      )}
+      {finish && (
+        <div role={finish === 'failed' ? 'alert' : 'status'}
+          className={`mt-2 flex flex-wrap items-center gap-2 text-sm ${finish === 'failed' ? 'text-rose-300' : 'text-[#B4B4B4]'}`}>
+          <span>{finish === 'failed' ? msg.errorMessage || '这条回复未能完成' : '已停止生成'}</span>
+          {promptId && onRestore && (
+            <button type="button" onClick={() => onRestore(promptId)}
+              className="text-xs text-[#ECECEC] underline underline-offset-2">重新编辑问题</button>
           )}
         </div>
       )}

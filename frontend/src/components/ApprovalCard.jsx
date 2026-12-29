@@ -12,6 +12,8 @@ function formatToolName(name) {
 export default function ApprovalCard({ approval, onResolve }) {
   const [remaining, setRemaining] = useState(approval?.timeout_sec || 60)
   const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState('')
+  const [expired, setExpired] = useState(false)
 
   useEffect(() => {
     if (!approval || approval.status !== 'pending') return undefined
@@ -28,16 +30,23 @@ export default function ApprovalCard({ approval, onResolve }) {
   if (!approval) return null
 
   const handleClick = async (approved) => {
-    if (submitting || approval.status !== 'pending') return
+    if (submitting || !isPending) return
     setSubmitting(true)
+    setError('')
     try {
       await onResolve?.(approval.approval_id, approved)
+    } catch (err) {
+      if (err.status === 404 || err.status === 403) setExpired(true)
+      else if (err.name !== 'AbortError') setError('未确认是否提交成功，请检查连接后重试')
     } finally {
       setSubmitting(false)
     }
   }
 
-  const isPending = approval.status === 'pending'
+  const isPending = approval.status === 'pending' && !expired && remaining > 0
+  const label = approval.status === 'closed' ? '已停止等待审批'
+    : approval.status === 'pending' ? '审批已过期'
+    : approval.approved ? '已允许执行' : (approval.reason || '已拒绝执行')
 
   return (
     <div className="mb-3 rounded-2xl border border-[#3A3A3A] bg-[#1B1E26] p-3.5 text-sm text-[#ECECEC]">
@@ -52,17 +61,18 @@ export default function ApprovalCard({ approval, onResolve }) {
           </span>
         ) : (
           <span className="text-xs text-[#9B9B9B]">
-            {approval.approved ? '已允许执行' : '已拒绝执行'}
+            {label}
           </span>
         )}
       </div>
 
       {approval.args_preview && (
-        <pre className="mt-2 overflow-x-auto rounded-lg border border-[#303642] bg-[#252A34] px-3 py-2 font-mono text-xs text-[#D4D4D4]">
+        <pre className="mt-2 max-h-56 overflow-auto rounded-lg border border-[#303642] bg-[#252A34] px-3 py-2 font-mono text-xs text-[#D4D4D4]">
           {approval.args_preview}
         </pre>
       )}
 
+      {error && isPending && <p role="alert" className="mt-2 text-xs text-rose-300">{error}</p>}
       {isPending && (
         <div className="mt-3 flex items-center gap-2">
           <button

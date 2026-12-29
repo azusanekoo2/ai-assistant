@@ -1,4 +1,4 @@
-import { authFetch, authJson, publicJson } from './http.js'
+import { authFetch, authJson, identitySignal, publicJson } from './http.js'
 
 export const checkBackendHealth = () => publicJson('/api/health', '后端响应异常')
 
@@ -56,6 +56,7 @@ export async function streamChat({
   onChunk,
   signal,
 }) {
+  signal = identitySignal(signal)
   const res = await authFetch('/api/chat', '请求失败', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -68,56 +69,50 @@ export async function streamChat({
     signal,
   })
 
+  if (!res.body) throw new Error('对话服务未返回数据，请稍后重试')
   const reader = res.body.getReader()
   const decoder = new TextDecoder('utf-8')
   let buffer = ''
+  const cancel = () => reader.cancel().catch(() => {})
+  signal.addEventListener('abort', cancel, { once: true })
+  try {
+    while (true) {
+      signal.throwIfAborted()
+      const { value, done } = await reader.read()
+      signal.throwIfAborted()
+      if (done) throw new Error('连接提前中断，请检查网络后重试')
 
-  while (true) {
-    const { value, done } = await reader.read()
-    signal?.throwIfAborted()
-    if (done) throw new Error('连接提前中断，请检查网络后重试')
+      buffer += decoder.decode(value, { stream: true })
+      const events = buffer.split(/\r?\n\r?\n/)
+      buffer = events.pop() || ''
+      for (const event of events) {
+        signal.throwIfAborted()
+        const body = event.split(/\r?\n/)
+          .filter((line) => line.startsWith('data:'))
+          .map((line) => line.slice(5).trimStart()).join('\n').trim()
+        if (!body) continue
+        if (body === '[DONE]') return
 
-    buffer += decoder.decode(value, { stream: true })
-    const events = buffer.split('\n\n')
-    buffer = events.pop() || ''
-
-    for (const event of events) {
-      const line = event.trim()
-      if (!line.startsWith('data: ')) continue
-
-      const dataStr = line.slice(6).trim()
-      if (dataStr === '[DONE]') {
-        return
-      }
-
-      const parsed = JSON.parse(dataStr)
-      if (parsed.error) {
-        throw new Error(parsed.error)
-      }
-      if (parsed.session) {
-        onSession?.(parsed.session)
-      }
-      if (parsed.tool_event) {
-        onToolEvent?.(parsed.tool_event)
-      }
-      if (parsed.approval_request) {
-        onApprovalRequest?.(parsed.approval_request)
-      }
-      if (parsed.approval_result) {
-        onApprovalResult?.(parsed.approval_result)
-      }
-      if (parsed.trace) {
-        onTrace?.(parsed.trace)
-      }
-      if (parsed.sources) {
-        onSources?.(parsed.sources)
-      }
-      if (parsed.usage) {
-        onUsage?.(parsed.usage, parsed.turn_usage || null)
-      }
-      if (parsed.content) {
-        onChunk(parsed.content)
+        let parsed
+        try {
+          parsed = JSON.parse(body)
+        } catch {
+          throw new Error('收到了不完整的对话数据，请重试')
+        }
+        if (parsed.error) throw new Error(parsed.error)
+        if (parsed.session) onSession?.(parsed.session)
+        if (parsed.tool_event) onToolEvent?.(parsed.tool_event)
+        if (parsed.approval_request) onApprovalRequest?.(parsed.approval_request)
+        if (parsed.approval_result) onApprovalResult?.(parsed.approval_result)
+        if (parsed.trace) onTrace?.(parsed.trace)
+        if (parsed.sources) onSources?.(parsed.sources)
+        if (parsed.usage) onUsage?.(parsed.usage, parsed.turn_usage || null)
+        if (parsed.content) onChunk?.(parsed.content)
       }
     }
+  } finally {
+    signal.removeEventListener('abort', cancel)
+    cancel()
+    reader.releaseLock()
   }
 }

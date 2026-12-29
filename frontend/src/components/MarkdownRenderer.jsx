@@ -1,4 +1,4 @@
-import { isValidElement } from 'react'
+import { isValidElement, memo } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
@@ -39,7 +39,7 @@ function CodeBlock({ children }) {
 }
 
 /** 暗色 ChatGPT 风格 Markdown 正文渲染器 */
-export default function MarkdownRenderer({ content }) {
+function MarkdownRenderer({ content }) {
   return (
     <div className="markdown-body text-[15px] leading-[1.75] text-[#ECECEC] break-words">
       <ReactMarkdown
@@ -139,3 +139,5 @@ export default function MarkdownRenderer({ content }) {
     </div>
   )
 }
+
+export default memo(MarkdownRenderer)
