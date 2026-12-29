@@ -38,7 +38,7 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
   const [sessionQuery, setSessionQuery] = useState('')
   const [isSearchingSessions, setIsSearchingSessions] = useState(false)
   const [currentSessionId, setCurrentSessionId] = useState(initial.sessions[0]?.id ?? null)
-  const library = useDocuments(initial)
+  const library = useDocuments(initial, backendInfo)
   const editor = useRef(null)
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true,

@@ -117,3 +117,16 @@ test('account change while reading a file cancels digest and upload', async () =
   bytes.resolve(new ArrayBuffer(256 * 1024))
   await assert.rejects(result, { name: 'AbortError' })
 })
+
+test('keyword-only mode cannot fall back to a model endpoint on older servers', async () => {
+  setStoredToken('owner')
+  const paths = []
+  globalThis.fetch = async (path, options) => {
+    paths.push(path)
+    assert.equal(options.headers.get('Prefer'), null)
+    return Response.json({ detail: 'unsupported' }, { status: 404 })
+  }
+  const file = new File([new Uint8Array(256 * 1024)], 'local.md')
+  await assert.rejects(uploadDocument(file, undefined, true), { status: 404 })
+  assert.deepEqual(paths, ['/api/documents/keyword/preflight', '/api/documents/keyword'])
+})

@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "backend"))
 
 from tests.fake_chat import OfflineChat
-from tests.browser.library import verify_library
+from tests.browser.library import verify_library, verify_keyword
 
 
 class OfflineEmbeddings:
@@ -277,6 +277,7 @@ def main():
             other, tab = check_uploads(context, base, embed, args.full_wait, capture)
             verify_library(tab, embed, capture)
             verify_recovery(tab, other, embed, capture)
+            verify_keyword(tab, embed, capture)
             assert not errors, errors
         except Exception:
             for idx, page in enumerate(context.pages):

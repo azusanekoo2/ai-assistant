@@ -147,3 +147,19 @@ test('late progress after pausing cannot update a restored job', async () => {
   await setImmediate()
   assert.equal(docs.length, 0)
 })
+
+test('files retain chosen keyword mode through retries and queue delays', async () => {
+  const calls = []
+  const { queue, jobs } = fixture(async (file, signal, keywordOnly) => {
+    calls.push([file.name, keywordOnly])
+    if (file.name === 'a.txt' && calls.length === 1) throw new Error('unavailable')
+    return { id: file.name }
+  })
+  queue.add([file('a'), file('b'), file('c')], true)
+  queue.add([file('d')])
+  await setImmediate()
+  assert.equal(jobs()[0].keywordOnly, true)
+  queue.retry(1)
+  await setImmediate()
+  assert.deepEqual(calls, [['a.txt', true], ['b.txt', true], ['c.txt', true], ['d.txt', false], ['a.txt', true]])
+})

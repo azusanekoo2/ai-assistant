@@ -7,7 +7,7 @@ export async function fetchLibrary(signal) {
   return { documents: data.documents || [], pendingUploads: data.pending_uploads || [] }
 }
 
-async function preflight(file, signal) {
+async function preflight(file, signal, path) {
   if (!globalThis.crypto?.subtle) return null
   const bytes = await file.arrayBuffer()
   signal.throwIfAborted()
@@ -21,7 +21,7 @@ async function preflight(file, signal) {
   const sha256 = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
   signal.throwIfAborted()
   try {
-    const response = await authFetch('/api/documents/preflight', '核对文档失败', {
+    const response = await authFetch(`${path}/preflight`, '核对文档失败', {
       method: 'POST', signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ kind: /\.pdf$/i.test(file.name) ? 'pdf' : 'text', size: file.size, sha256 }),
@@ -37,20 +37,21 @@ async function preflight(file, signal) {
   return null
 }
 
-export async function uploadDocument(file, signal) {
+export async function uploadDocument(file, signal, keywordOnly = false) {
   // 小文件省去一次往返。无 Web Crypto 或服务端未升级时依然可正常上传。
   signal = identitySignal(signal)
   signal.throwIfAborted()
+  const path = keywordOnly ? '/api/documents/keyword' : '/api/documents'
   const large = file.size >= PREFLIGHT_BYTES
   if (large) {
-    const hit = await preflight(file, signal)
+    const hit = await preflight(file, signal, path)
     signal.throwIfAborted()
     if (hit) return hit
   }
   const body = new FormData()
   body.append('file', file)
-  const response = await authFetch('/api/documents', '上传失败', {
-    method: 'POST', body, headers: large ? { Prefer: 'respond-async' } : {},
+  const response = await authFetch(path, '上传失败', {
+    method: 'POST', body, headers: large && !keywordOnly ? { Prefer: 'respond-async' } : {},
     signal: AbortSignal.any([signal, AbortSignal.timeout(600_000)]),
   })
   const data = await response.json()

@@ -4,19 +4,19 @@ import { Loader2, Search, Upload, X } from 'lucide-react'
 export const iconButton = 'shrink-0 rounded-lg p-2 text-[#B4B4B4] hover:bg-[#383838] hover:text-white disabled:cursor-not-allowed disabled:opacity-40'
 export const primary = 'inline-flex items-center justify-center gap-1.5 rounded-full bg-white px-4 py-2 text-sm font-medium text-[#171717] hover:bg-[#DCDCDC] disabled:cursor-not-allowed disabled:bg-[#383838] disabled:text-[#9B9B9B]'
 
-export function UploadButton({ queue, className }) {
+export function UploadButton({ library, className }) {
   const input = useRef(null)
   return (
     <>
       <input
         ref={input} type="file" multiple accept=".txt,.md,.pdf" className="hidden"
         onChange={(e) => {
-          queue.add(Array.from(e.target.files || []))
+          library.queue.add(Array.from(e.target.files || []), library.keywordOnly)
           e.target.value = ''
         }}
       />
       <button type="button" onClick={() => input.current?.click()} className={className}>
-        <Upload className="h-3.5 w-3.5" />上传
+        <Upload className="h-3.5 w-3.5" />{library.keywordOnly ? '关键词导入' : '上传'}
       </button>
     </>
   )
@@ -101,5 +101,5 @@ export function fileMeta(doc) {
   const size = doc.file_size
   const units = size >= 1048576 ? `${(size / 1048576).toFixed(1)} MB`
     : size >= 1024 ? `${Math.ceil(size / 1024)} KB` : `${size} B`
-  return `${doc.chunk_count} 个片段 · ${units}`
+  return `${doc.chunk_count} 个片段 · ${units}${doc.index_mode === 'keyword' ? ' · 关键词' : ''}`
 }

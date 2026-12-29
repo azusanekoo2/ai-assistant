@@ -17,8 +17,8 @@ export function createUploadQueue(
 ) {
   let jobs = []
   let sequence = 0
-  const notify = () => onJobs(jobs.map(({ id, name, state, message, uploadId, file, docId, completed, total }) => ({
-    id, name, state, message, docId, completed, total, canRetry: Boolean(file || uploadId), resumable: Boolean(uploadId),
+  const notify = () => onJobs(jobs.map(({ id, name, state, message, uploadId, file, docId, completed, total, keywordOnly }) => ({
+    id, name, state, message, docId, completed, total, keywordOnly, canRetry: Boolean(file || uploadId), resumable: Boolean(uploadId),
   })))
 
   function pump() {
@@ -49,7 +49,7 @@ export function createUploadQueue(
       if (!job.uploadId) {
         let result
         try {
-          result = await upload(job.file, signal)
+          result = await upload(job.file, signal, job.keywordOnly)
         } catch (error) {
           if (!error.uploadId || signal.aborted) throw error
           result = { status: 'pending', upload_id: error.uploadId, retryAfter: error.retryAfter, reused: true }
@@ -97,14 +97,14 @@ export function createUploadQueue(
   }
 
   return {
-    add(files) {
+    add(files, keywordOnly = false) {
       if (!files.length) return
       jobs = jobs.filter((job) => !job.docId)
       for (const file of files) {
         const message = invalidReason(file)
         jobs.push({
           id: ++sequence, name: file.name, state: message ? 'error' : 'queued',
-          message, file: message ? null : file,
+          message, file: message ? null : file, keywordOnly,
         })
       }
       pump()

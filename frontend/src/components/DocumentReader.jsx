@@ -126,7 +126,7 @@ export default function DocumentReader({ id, anchor, term, library, onApply, bac
               <MessageSquare className="h-3.5 w-3.5" />仅问这份
             </button>
           </div>
-          {result && (!result.document.index_compatible || !backendInfo.embeddingConfigured) && (
+          {result && result.document.index_mode !== 'keyword' && (!result.document.index_compatible || !backendInfo.embeddingConfigured) && (
             <p className="mt-2 text-xs leading-relaxed text-amber-200">
               {!result.document.index_compatible ? '向量来源不兼容或无法确认，当前使用关键词检索。' : '未配置向量服务，当前使用关键词检索。'}
             </p>

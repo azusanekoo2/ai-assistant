@@ -107,7 +107,7 @@ export default function Library({ library, onApply, backendInfo }) {
     setDrag(false)
     setDetail(false)
     updateSearch('')
-    queue.add(Array.from(event.dataTransfer.files))
+    queue.add(Array.from(event.dataTransfer.files), library.keywordOnly)
   }
 
   return (
@@ -123,7 +123,7 @@ export default function Library({ library, onApply, backendInfo }) {
       >
         {drag && (
           <div className="pointer-events-none absolute inset-3 z-20 flex flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-[#B4B4B4] bg-[#171717]/95 text-sm">
-            <Upload className="h-6 w-6" />松开以上传资料
+            <Upload className="h-6 w-6" />{library.keywordOnly ? '松开以按关键词导入' : '松开以上传资料'}
           </div>
         )}
         <header className="flex shrink-0 items-center justify-between gap-2 border-b border-[#383838] px-3 py-3 md:px-6 md:py-4">
@@ -133,13 +133,13 @@ export default function Library({ library, onApply, backendInfo }) {
                 <ArrowLeft className="h-4 w-4" />
               </button>
             )}
-            <BookOpen className={`h-5 w-5 shrink-0 ${detail ? 'hidden md:block' : ''}`} />
-            <h2 id="library-title" className="text-[22px] font-semibold">资料库</h2>
-            <span className="text-xs text-[#B4B4B4]">{documents.length} 份</span>
+            <BookOpen className={`h-5 w-5 shrink-0 max-[359px]:hidden ${detail ? 'hidden md:block' : ''}`} />
+            <h2 id="library-title" className="text-[22px] font-semibold whitespace-nowrap">资料库</h2>
+            <span className="text-xs whitespace-nowrap text-[#B4B4B4] max-[389px]:hidden">{documents.length} 份</span>
           </div>
           <div className="flex items-center gap-2">
             <div className={detail ? 'hidden md:flex' : 'flex'}>
-              <UploadButton queue={queue} className="inline-flex items-center gap-1.5 rounded-full border border-[#515151] px-3.5 py-2 text-sm hover:bg-[#383838]" />
+              <UploadButton library={library} className="inline-flex items-center gap-1.5 rounded-full whitespace-nowrap border border-[#515151] px-3.5 py-2 text-sm hover:bg-[#383838]" />
             </div>
             <button type="button" title="关闭资料库" onClick={library.close} className={iconButton}><X className="h-5 w-5" /></button>
           </div>
@@ -148,6 +148,20 @@ export default function Library({ library, onApply, backendInfo }) {
           <div className={`min-h-0 w-full flex-col bg-[#1C1C1C] md:w-[33%] md:min-w-[260px] md:max-w-[330px] md:border-r md:border-[#383838] ${detail ? 'hidden md:flex' : 'flex'}`}>
             <div className="shrink-0 p-3.5 pb-2">
               <SearchField value={search} onChange={updateSearch} label="搜索文件名或正文" />
+              {backendInfo.keywordImport && (
+                <div className="mt-3 px-1 text-xs text-[#B4B4B4]">
+                  {backendInfo.embeddingConfigured ? (
+                    <label className="inline-flex cursor-pointer items-center gap-2 hover:text-[#ECECEC]">
+                      <input type="checkbox" className="h-3.5 w-3.5 accent-white"
+                        checked={library.keywordOnly} onChange={(e) => library.setPreferKeyword(e.target.checked)} />
+                      新文件仅按关键词导入
+                    </label>
+                  ) : <p>未配置向量服务，可按关键词导入。</p>}
+                  {library.keywordOnly && (
+                    <p className="mt-1.5 leading-relaxed">导入时不调用向量服务。提问时会将相关片段发给对话模型。</p>
+                  )}
+                </div>
+              )}
               <p className="mt-3 flex items-center justify-between px-1 text-xs text-[#AFAFAF]">
                 <span>{term ? '搜索结果' : '最近上传'}</span>
                 {(lookup.busy || library.refreshing) && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
@@ -196,7 +210,7 @@ export default function Library({ library, onApply, backendInfo }) {
               <span className="font-medium text-[#ECECEC]">已选 {chosen.length} / {limit}</span>
               {chosen.length > 0 && <button type="button" onClick={() => setSelection([])} className="underline underline-offset-2">清空</button>}
             </div>
-            <p className="mt-1">限定资料时关闭联网和 MCP</p>
+            <p className="mt-1">限定时关闭联网和 MCP</p>
           </div>
           <button type="button" className={`${primary} shrink-0`} disabled={!chosen.length} onClick={() => onApply(chosen)}>用所选资料提问</button>
         </footer>

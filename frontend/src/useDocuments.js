@@ -6,7 +6,9 @@ function lastScope(messages) {
   return messages.findLast((msg) => msg.role === 'user')?.document_scope || []
 }
 
-export default function useDocuments({ documents: initialDocuments, pendingUploads, messages, identity }) {
+export default function useDocuments({ documents: initialDocuments, pendingUploads, messages, identity }, backendInfo) {
+  const [preferKeyword, setPreferKeyword] = useState(false)
+  const keywordOnly = preferKeyword || Boolean(backendInfo.keywordImport && !backendInfo.embeddingConfigured)
   const [documents, setDocuments] = useState(initialDocuments)
   const [jobs, setJobs] = useState([])
   const [error, setError] = useState('')
@@ -98,6 +100,7 @@ export default function useDocuments({ documents: initialDocuments, pendingUploa
 
   return {
     documents, jobs, queue, remove, refresh, refreshing, error, rename,
+    keywordOnly, setPreferKeyword,
     panel, open, close: () => setPanel(null), removing, confirmRemoval,
     scope, missing, setScope, restoreScope: (history) => setScope(lastScope(history)),
   }

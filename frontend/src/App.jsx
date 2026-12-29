@@ -23,6 +23,7 @@ export default function App() {
         model: health.model || 'deepseek-chat',
         maxSelected: health.max_selected_documents,
         embeddingConfigured: Boolean(health.embedding_configured),
+        keywordImport: Boolean(health.keyword_import),
         embeddingModel: health.embedding_model || '',
       })
     } catch {

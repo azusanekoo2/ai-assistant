@@ -117,3 +117,47 @@ def verify_library(tab, embed, capture):
     tab.get_by_title("清除资料范围").click()
     expect(tab.get_by_title("发送")).to_be_enabled()
     print("PASS batch upload, literal search, anchors, rename, scope, SSE, history, mobile, delete", flush=True)
+
+
+def verify_keyword(tab, embed, capture):
+    import os
+    from unittest.mock import patch
+
+    before = sum(embed.calls.values())
+    title = "家庭保养记录.md"
+    payload = {"name": title, "mimeType": "text/plain", "buffer": "下次更换滤芯 2027 年 6 月".encode()}
+    dialog = tab.get_by_role("dialog")
+    tab.get_by_title("打开资料库").click()
+    checkbox = dialog.get_by_role("checkbox", name="新文件仅按关键词导入")
+    checkbox.check()
+    expect(dialog.get_by_text("导入时不调用向量服务", exact=False)).to_be_visible()
+    with tab.expect_response(lambda res: res.url.endswith("/documents/keyword")) as response:
+        dialog.locator('input[type="file"]').set_input_files(payload)
+    data = response.value.json()
+    assert data["index_mode"] == "keyword" and not data["reused"]
+    dialog.get_by_title(title, exact=True).filter(has_text="个片段").click()
+    expect(dialog.get_by_role("article").first).to_contain_text("更换滤芯")
+    capture(tab, "keyword-import")
+    dialog.get_by_title("关闭资料库").click()
+    expect(tab.locator("aside").get_by_text("关键词导入", exact=True)).to_be_visible()
+    with patch.dict(os.environ, EMBEDDING_API_KEY=""):
+        tab.reload()
+        expect(tab.locator("aside").get_by_text("关键词导入", exact=True)).to_be_visible()
+        with tab.expect_response(lambda res: res.url.endswith("/documents/keyword")) as again:
+            tab.locator('aside input[type="file"]').set_input_files(dict(payload, name="改名.txt"))
+        assert again.value.json() == dict(data, reused=True)
+        expect(tab.get_by_text("内容已存在", exact=False)).to_be_visible()
+        tab.get_by_title("打开资料库").click()
+        expect(dialog.get_by_text("未配置向量服务，可按关键词导入。")).to_be_visible()
+        expect(checkbox).to_have_count(0)
+        tab.set_viewport_size({"width": 320, "height": 568})
+        dialog.get_by_label("搜索文件名或正文", exact=True).fill("滤芯")
+        expect(dialog.get_by_title(title).filter(has_text="滤芯")).to_be_visible()
+        expect(dialog.get_by_title("关闭资料库")).to_be_in_viewport()
+        assert dialog.evaluate("(d) => d.scrollWidth <= d.clientWidth + 2")
+        assert dialog.locator("header").bounding_box()["height"] < 75
+        capture(tab, "keyword-mobile")
+        tab.keyboard.press("Escape")
+        tab.set_viewport_size({"width": 1280, "height": 800})
+    assert before == sum(embed.calls.values())
+    print("PASS keyword import with and without API key, dedup, mobile, zero embedding calls", flush=True)

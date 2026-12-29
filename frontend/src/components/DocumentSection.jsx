@@ -17,7 +17,7 @@ export function UploadItem({ job, queue }) {
       <div className="flex items-start justify-between gap-1">
         <div role={error ? 'alert' : 'status'} className="min-w-0 leading-relaxed">
           <p className="truncate font-medium text-[#ECECEC]" title={job.name}>{job.name}</p>
-          <p className="line-clamp-3 break-all" title={job.message}>{jobText[job.state] || job.message}</p>
+          <p className="line-clamp-3 break-all" title={job.message}>{job.keywordOnly && job.state === 'uploading' ? '正在导入原文' : jobText[job.state] || job.message}</p>
         </div>
         {busy ? <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin" /> : (
           <button type="button" onClick={() => queue.dismiss(job.id)} title={job.state === 'queued' ? '取消排队' : '关闭提示'} className="rounded p-0.5 hover:bg-white/10">
@@ -34,7 +34,7 @@ export function UploadItem({ job, queue }) {
       {busy && <button type="button" className="mt-1 underline underline-offset-2" onClick={() => queue.pause(job.id)}>停止等待</button>}
       {error && job.canRetry && (
         <button type="button" className="mt-1 underline underline-offset-2" onClick={() => queue.retry(job.id)}>
-          {job.resumable ? '继续查询' : '重新上传'}
+          {job.resumable ? '继续查询' : job.keywordOnly ? '重新导入' : '重新上传'}
         </button>
       )}
     </div>
@@ -56,12 +56,14 @@ export default function DocumentSection({ library, backendInfo }) {
           <button type="button" title="刷新文档列表" disabled={refreshing} onClick={refresh} className={iconButton}>
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
           </button>
-          <UploadButton queue={queue} className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-[#ECECEC] hover:bg-[#383838]" />
+          <UploadButton library={library} className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-[#ECECEC] hover:bg-[#383838]" />
         </div>
       </div>
       <div className="min-h-0 overflow-y-auto">
-        {backendInfo.status === 'ok' && !backendInfo.embeddingConfigured && (
-          <p className="mb-2 rounded-lg bg-amber-500/10 px-2.5 py-2 text-xs text-amber-300">未配置向量模型密钥，暂无法上传文档。</p>
+        {library.keywordOnly && (
+          <p className="mb-2 px-1.5 text-xs leading-relaxed text-[#B4B4B4]">
+            {backendInfo.embeddingConfigured ? '当前仅按关键词导入，可在资料库切换。' : '未配置向量服务，可导入资料并按关键词查找。'}
+          </p>
         )}
         {error && <p role="alert" className="mb-1.5 text-xs text-rose-300">{error}</p>}
         {!library.panel && jobs.filter((job) => job.state !== 'done').map((job) => <UploadItem key={job.id} job={job} queue={queue} />)}
