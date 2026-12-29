@@ -3,7 +3,7 @@
 from pathlib import Path
 import uuid
 
-from vector_data import checked_vector
+from vector_data import StagedVectors, vector_blobs
 from storage import get_conn, now_iso
 import upload_index
 
@@ -16,7 +16,7 @@ def create_document_with_chunks(
     file_size: int,
     embedding_model: str,
     chunks: list[str],
-    embeddings: list[list[float]],
+    embeddings: list | StagedVectors,
     db_path: Path | None = None,
     *,
     upload: upload_index.Upload | None = None,
@@ -26,9 +26,7 @@ def create_document_with_chunks(
         raise ValueError("切片数量与向量数量不匹配或为空")
 
     # 在写事务前完成转换和校验，避免大文件长时间占用写锁。
-    vectors = []
-    for values in embeddings:
-        vectors.append(checked_vector(values, vectors[0].size if vectors else None))
+    vectors = vector_blobs(embeddings)
     doc_id = uuid.uuid4().hex[:12]
     now = now_iso()
 
@@ -46,8 +44,8 @@ def create_document_with_chunks(
 
         # 将每个向量转成紧凑的 float32 二进制字节（BLOB），省空间且读取极快
         chunk_rows = (
-            (doc_id, index, text, vector.tobytes())
-            for index, (text, vector) in enumerate(zip(chunks, vectors), 1)
+            (doc_id, index, text, blob)
+            for index, (text, blob) in enumerate(zip(chunks, vectors, strict=True), 1)
         )
         conn.executemany(
             """
@@ -141,7 +139,7 @@ def restore_legacy_spaces(conn, user_id: str, endpoint: str, model: str, documen
                WHERE d.user_id = ? AND d.id = ? ORDER BY c.chunk_index""",
             (user_id, row["id"]),
         )
-        if upload_index.fingerprint(endpoint, model, [c[0] for c in contents]) == row["fingerprint"]:
+        if upload_index.fingerprint(endpoint, model, (c[0] for c in contents)) == row["fingerprint"]:
             conn.execute(
                 """UPDATE documents SET embedding_space = ?
                    WHERE user_id = ? AND id = ? AND embedding_space IS NULL""",

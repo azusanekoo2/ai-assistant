@@ -152,7 +152,16 @@ def space_id(endpoint, model):
 
 
 def fingerprint(endpoint, model, chunks):
-    return _digest([*_source(endpoint, model), chunks])
+    """流式生成与 json.dumps([*source, chunks], ensure_ascii=False) 完全相同的字节。"""
+    encoder = json.JSONEncoder(ensure_ascii=False)
+    prefix = encoder.encode(_source(endpoint, model))[:-1] + ", ["
+    digest = hashlib.sha256(prefix.encode())
+    for index, chunk in enumerate(chunks):
+        if index:
+            digest.update(b", ")
+        digest.update(encoder.encode(chunk).encode())
+    digest.update(b"]]")
+    return digest.hexdigest()
 
 
 def source_key(user_id, endpoint, model, kind, size, sha256):

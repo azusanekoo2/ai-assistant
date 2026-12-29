@@ -37,7 +37,7 @@ class OfflineEmbeddings:
         self.started[key] = threading.Event()
         self.gates[key] = threading.Event()
 
-    async def __call__(self, texts, *, on_batch=None):
+    async def __call__(self, texts, *, on_batch=None, staging=None):
         import rag
         key = texts[0]
         self.calls[key] += 1

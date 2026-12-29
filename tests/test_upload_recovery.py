@@ -134,7 +134,7 @@ class RecoveryTests(unittest.TestCase):
             ready = asyncio.Event()
             tasks = []
 
-            async def block(chunks, *, on_batch):
+            async def block(chunks, *, on_batch, staging):
                 await on_batch(32)
                 ready.set()
                 await asyncio.Event().wait()

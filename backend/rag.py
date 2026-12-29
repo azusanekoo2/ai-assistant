@@ -25,7 +25,7 @@ import document_store
 import retrieval
 from retrieval import RRF_K, rank_chunks_hybrid, tokenize as _tokenize_for_keyword
 import upload_index
-from vector_data import InvalidEmbedding, checked_vector
+from vector_data import InvalidEmbedding, StagedVectors, checked_vector
 
 ALLOWED_EXTENSIONS = {".txt", ".md", ".pdf"}
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 单文件上限 10 MB
@@ -90,26 +90,40 @@ def extract_text(filename: str, raw_bytes: bytes) -> str:
 # ==================== 第 2 步：带重叠的智能切块 ====================
 
 
-def _split_long_piece(piece: str, chunk_size: int, overlap: int) -> list[str]:
-    """将超长段落拆分为不超过 chunk_size 的原子单元（按句切分，无标点超长串用滑窗兜底）。"""
-    sentences = [s.strip() for s in re.split(r"(?<=[。！？!?\n])", piece) if s.strip()]
-    units: list[str] = []
-    step = max(1, chunk_size - overlap)
+def _parts(text, separator):
+    """逐段迭代，保留 re.split 后逐项 strip 并忽略空串的行为。"""
+    start = 0
+    for match in re.finditer(separator, text):
+        part = text[start:match.start()].strip()
+        if part:
+            yield part
+        start = match.end()
+    part = text[start:].strip()
+    if part:
+        yield part
 
-    for sent in sentences:
+
+def _split_long_piece(piece: str, chunk_size: int, overlap: int):
+    for sent in _parts(piece, r"(?<=[。！？!?\n])"):
         if len(sent) <= chunk_size:
-            units.append(sent)
+            yield sent
             continue
-
-        # 无标点超长串（如长代码/日志）：按固定步长滑动窗口切分
-        for start in range(0, len(sent), step):
-            part = sent[start : start + chunk_size].strip()
+        # 无标点超长串（如代码、日志）按固定步长滑动，末尾只取一次。
+        for start in range(0, len(sent), chunk_size - overlap):
+            part = sent[start:start + chunk_size].strip()
             if part:
-                units.append(part)
+                yield part
             if start + chunk_size >= len(sent):
                 break
 
-    return units
+
+def _units(text, chunk_size, overlap):
+    for para in _parts(text, r"\n{2,}"):
+        if len(para) <= chunk_size:
+            yield para, "\n\n"
+            continue
+        for idx, piece in enumerate(_split_long_piece(para, chunk_size, overlap)):
+            yield piece, "\n\n" if idx == 0 else ""
 
 
 def split_text(
@@ -122,25 +136,11 @@ def split_text(
         raise ValueError("overlap 必须小于 chunk_size")
 
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
-    raw_paragraphs = [p.strip() for p in re.split(r"\n{2,}", normalized) if p.strip()]
-
-    # 第 1 步（只拆不拼）：把文档拆成不超过 chunk_size 的原子单元，记录段间/段内分隔符
-    units: list[tuple[str, str]] = []
-    for para in raw_paragraphs:
-        pieces = (
-            [para]
-            if len(para) <= chunk_size
-            else _split_long_piece(para, chunk_size, overlap)
-        )
-        for idx, piece in enumerate(pieces):
-            sep = "\n\n" if idx == 0 else ""
-            units.append((piece, sep))
-
-    # 第 2 步（统一合并）：只用这一处循环拼块，并在切缝处统一保留 overlap 重叠
+    # 按需读取段落和句子，避免大量短句文件的中间列表占用数百 MiB。
     chunks: list[str] = []
     current = ""
 
-    for unit, sep in units:
+    for unit, sep in _units(normalized, chunk_size, overlap):
         if not current:
             current = unit
             continue
@@ -166,13 +166,15 @@ def split_text(
 # ==================== 第 3 步：调用 Embedding API 向量化 ====================
 
 
-async def embed_texts(texts: list[str], *, on_batch=None) -> tuple[list[np.ndarray], str]:
+async def embed_texts(
+    texts: list[str], *, on_batch=None, staging: StagedVectors | None = None,
+) -> tuple[list[np.ndarray] | StagedVectors, str]:
     """逐批检查模型响应并压缩为 float32，避免长期持有大量 Python 浮点对象。"""
     api_key, base_url, model = get_embedding_config()
     if not is_embedding_configured():
         raise RuntimeError("尚未配置有效的 EMBEDDING_API_KEY，请先配置向量模型密钥。")
 
-    vectors = []
+    vectors = staging if staging is not None else []
     async with AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=60.0) as client:
         for start in range(0, len(texts), EMBED_BATCH_SIZE):
             batch = texts[start:start + EMBED_BATCH_SIZE]
@@ -186,8 +188,12 @@ async def embed_texts(texts: list[str], *, on_batch=None) -> tuple[list[np.ndarr
                 if not all(type(i) is int for i in indices) or sorted(indices) != list(range(len(batch))):
                     raise InvalidEmbedding("向量服务返回的切片序号无效")
                 ordered.sort(key=lambda item: item.index)
-            for item in ordered:
-                vectors.append(checked_vector(item.embedding, vectors[0].size if vectors else None))
+            if staging is not None:
+                await _offload_atomic(staging.append_batch, ordered)
+            else:
+                for item in ordered:
+                    vectors.append(checked_vector(item.embedding, vectors[0].size if vectors else None))
+            del resp, ordered
             if on_batch:
                 await on_batch(len(vectors))
     return vectors, model
@@ -220,22 +226,28 @@ def _transaction(db_path, operation):
         return operation(conn)
 
 
-async def _claim_upload(upload, db_path):
-    # 取消协程不会停止工作线程，必须等认领事务结束再尝试释放。
-    claim = asyncio.create_task(asyncio.to_thread(_transaction, db_path, upload.claim))
+async def _offload_atomic(fn, *args, **kwargs):
+    # 取消协程不会停止工作线程。等本次 IO 结束后再释放租约或关闭临时文件。
+    operation = asyncio.create_task(asyncio.to_thread(fn, *args, **kwargs))
     try:
-        return await asyncio.shield(claim)
+        return await asyncio.shield(operation)
     except asyncio.CancelledError:
-        await asyncio.gather(claim, return_exceptions=True)
+        while not operation.done():
+            try:
+                await asyncio.shield(operation)
+            except (Exception, asyncio.CancelledError):
+                pass
+        if not operation.cancelled():
+            operation.exception()
         raise
 
 
-async def _embed_with_renewal(chunks, upload, db_path):
+async def _embed_with_renewal(chunks, upload, db_path, staging):
     async def progress(completed):
         if not await asyncio.to_thread(_transaction, db_path, partial(upload.progress, completed=completed)):
             raise UploadBusy("任务已被接管，请稍后刷新文档列表")
 
-    options = {"on_batch": progress} if len(chunks) > EMBED_BATCH_SIZE else {}
+    options = {"on_batch": progress, "staging": staging} if staging is not None else {}
     task = asyncio.create_task(embed_texts(chunks, **options))
     try:
         while True:
@@ -251,14 +263,19 @@ async def _embed_with_renewal(chunks, upload, db_path):
 
 
 async def _finish_upload(upload, chunks, filename, size, db_path):
-    embeddings, model = await _embed_with_renewal(chunks, upload, db_path)
-    doc = await asyncio.to_thread(
-        db.create_document_with_chunks,
-        user_id=upload.user_id, filename=filename, file_size=size,
-        embedding_model=model, chunks=chunks, embeddings=embeddings,
-        db_path=db_path, upload=upload,
-    )
-    return {**doc, "reused": False}
+    staging = StagedVectors() if len(chunks) > EMBED_BATCH_SIZE else None
+    try:
+        embeddings, model = await _embed_with_renewal(chunks, upload, db_path, staging)
+        doc = await _offload_atomic(
+            db.create_document_with_chunks,
+            user_id=upload.user_id, filename=filename, file_size=size,
+            embedding_model=model, chunks=chunks, embeddings=embeddings,
+            db_path=db_path, upload=upload,
+        )
+        return {**doc, "reused": False}
+    finally:
+        if staging is not None:
+            await _offload_atomic(staging.close)
 
 
 async def _background_upload(upload, chunks, filename, size, db_path):
@@ -289,7 +306,7 @@ async def ingest_document(
     try:
         while True:
             try:
-                existing = await _claim_upload(upload, db_path)
+                existing = await _offload_atomic(_transaction, db_path, upload.claim)
                 if existing:
                     return existing
                 break
