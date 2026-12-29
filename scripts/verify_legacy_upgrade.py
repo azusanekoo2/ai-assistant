@@ -77,6 +77,7 @@ async def exercise(folder, commit):
     import rag
     import session_store
     import upload_index
+    from deploy.sqlite_snapshot import snapshot as copy_database
 
     for module in ("db.py", "rag.py", *(["upload_index.py"] if commit == DEDUP else [])):
         raw = subprocess.check_output(["git", "show", f"{commit}:backend/{module}"], cwd=ROOT)
@@ -85,7 +86,11 @@ async def exercise(folder, commit):
     subprocess.run([sys.executable, "-I", str(Path(__file__).resolve()), "--seed"],
                    cwd=folder, env=dict(os.environ, DB_PATH=str(path)), check=True)
     records = json.loads((folder / "fixture.json").read_text(encoding="utf-8"))
-    before = snapshot(path, records)
+    original = path
+    before = snapshot(original, records)
+    saved = copy_database(original, folder / "snapshot.db")
+    path = copy_database(saved, folder / "rehearsal" / "restored.db")
+    assert before == snapshot(path, records)
     for _ in range(2):
         db.init_db(path)
         assert before == snapshot(path, records)
@@ -120,7 +125,8 @@ async def exercise(folder, commit):
                 assert hits and all(h["match_mode"] == "keyword" for h in hits)
         embed.assert_not_awaited()
     assert before == snapshot(path, records)
-    print(f"PASS {commit[:7]}: 2 owners, prior columns and vectors identical, references, "
+    assert before == snapshot(original, records) == snapshot(saved, records)
+    print(f"PASS {commit[:7]}: 2 owners, backup + restore, old columns and vectors identical, references, "
           f"ownership and {'lease + reuse' if commit == DEDUP else 'duplicates + keyword fallback'}, 0 embeddings")
 
 
@@ -136,7 +142,7 @@ if __name__ == "__main__":
             raise SystemExit("仅供临时目录中的生成子进程调用")
         asyncio.run(seed(Path.cwd()))
     else:
-        sys.path.insert(0, str(ROOT / "backend"))
+        sys.path[:0] = [str(ROOT / "backend"), str(ROOT)]
         for ref in (MAIN, DEDUP):
             status = subprocess.run(["git", "cat-file", "-e", ref + "^{commit}"], cwd=ROOT, capture_output=True)
             if status.returncode:

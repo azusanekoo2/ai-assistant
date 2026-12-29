@@ -30,3 +30,5 @@ README.md
 **/backups/
 evals/results_latest.json
 frontend/tests/
+**/*.pem
+**/*.key

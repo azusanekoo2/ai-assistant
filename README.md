@@ -125,4 +125,5 @@ python scripts/check_file_size.py --all
 - [界面设计规范](DESIGN.md)
 - [初始技术选型决策](docs/decisions-tech-stack.md)
 - [阶段 4 鉴权与容器化决策](docs/decisions-stage4.md)
+- [SQLite 在线备份、恢复与升级演练](docs/backup.md)
 - [Google Cloud 公网 HTTPS 部署手册](docs/deploy-gcp.md)

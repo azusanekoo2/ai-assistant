@@ -8,12 +8,21 @@ __pycache__/
 # 环境变量与真实密钥（严禁提交到 Git！）
 .env
 backend/.env
+.env.*
+!.env.example
+*.pem
+*.key
 *.local
 
 # 数据库文件（本地开发数据与 SQLite WAL 日志不提交）
 *.db
 *.db-wal
 *.db-shm
+*.db-journal
+*.db.part*
+*.sqlite*-wal
+*.sqlite*-shm
+*.sqlite*-journal
 *.sqlite
 *.sqlite3
 
