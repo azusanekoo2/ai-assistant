@@ -92,7 +92,7 @@ export default function SourcesCard({ sources }) {
                     {src.filename}（片段 {src.chunk_index}）
                   </span>
                   <span>
-                    相关度 {Math.round((src.vector_score || 0) * 100)}%
+                    {src.match_mode === 'keyword' ? '关键词匹配' : `相关度 ${Math.round((src.vector_score || 0) * 100)}%`}
                   </span>
                 </div>
                 <p className="line-clamp-4 whitespace-pre-wrap leading-relaxed text-[#B4B4B4]">

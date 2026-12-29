@@ -1,53 +1,17 @@
-"""SQLite 数据库封装层。"""
+"""SQLite 表结构迁移、用户和会话存储。"""
 
-from contextlib import contextmanager
 import json
-import os
+import os  # 兼容原有 db.os.environ 的测试入口
+from pathlib import Path
 import sqlite3
 import uuid
-from datetime import datetime, timezone
-from pathlib import Path
-from typing import Iterator
 
-import numpy as np
-
+# 保留已有 db.* 接口，文档和检索使用同一连接实现。
+from document_store import (
+    create_document_with_chunks, delete_document, get_all_chunks, list_documents,
+)
+from storage import DEFAULT_DB_PATH, get_conn, get_db_path, now_iso as _now_iso
 import upload_index
-
-# 默认本地数据库文件路径：backend/chat.db（容器部署时可通过 DB_PATH 环境变量指向数据卷）
-DEFAULT_DB_PATH = Path(__file__).resolve().parent / "chat.db"
-
-
-def get_db_path(db_path: Path | None = None) -> Path:
-    """解析实际使用的 SQLite 路径：显式传参 > DB_PATH 环境变量 > 默认本地路径。"""
-    if db_path is not None:
-        return Path(db_path)
-    env_path = os.getenv("DB_PATH", "").strip()
-    if env_path:
-        return Path(env_path)
-    return DEFAULT_DB_PATH
-
-
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
-
-
-@contextmanager
-def get_conn(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
-    target_path = get_db_path(db_path)
-    target_path.parent.mkdir(parents=True, exist_ok=True)
-
-    conn = sqlite3.connect(target_path, timeout=10.0)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA busy_timeout = 5000")
-    try:
-        yield conn
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
 
 
 def _table_columns(conn: sqlite3.Connection, table_name: str) -> set[str]:
@@ -105,6 +69,7 @@ def init_db(db_path: Path | None = None) -> None:
                 file_size INTEGER NOT NULL,
                 chunk_count INTEGER NOT NULL,
                 embedding_model TEXT NOT NULL,
+                embedding_space TEXT,
                 created_at TEXT NOT NULL,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
@@ -118,8 +83,6 @@ def init_db(db_path: Path | None = None) -> None:
                 FOREIGN KEY (doc_id) REFERENCES documents(id) ON DELETE CASCADE
             );
 
-            CREATE INDEX IF NOT EXISTS idx_doc_chunks_doc_id
-                ON doc_chunks(doc_id);
             """
         )
 
@@ -134,6 +97,9 @@ def init_db(db_path: Path | None = None) -> None:
         doc_cols = _table_columns(conn, "documents")
         if "user_id" not in doc_cols:
             conn.execute("ALTER TABLE documents ADD COLUMN user_id TEXT")
+
+        if "embedding_space" not in doc_cols:
+            conn.execute("ALTER TABLE documents ADD COLUMN embedding_space TEXT")
 
         msg_cols = _table_columns(conn, "messages")
         if "sources_json" not in msg_cols:
@@ -154,7 +120,10 @@ def init_db(db_path: Path | None = None) -> None:
             "CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id)"
         )
         conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_documents_user_id ON documents(user_id)"
+            "CREATE INDEX IF NOT EXISTS idx_documents_owner_id ON documents(user_id, id)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_chunks_doc_position ON doc_chunks(doc_id, chunk_index)"
         )
 
 
@@ -493,124 +462,3 @@ def get_user_usage(
         "completion_tokens": completion_tokens,
         "total_tokens": prompt_tokens + completion_tokens,
     }
-
-
-# ==================== 知识库文档与向量切片 CRUD（按 user_id 严格隔离） ====================
-
-
-def create_document_with_chunks(
-    user_id: str,
-    filename: str,
-    file_size: int,
-    embedding_model: str,
-    chunks: list[str],
-    embeddings: list[list[float]],
-    db_path: Path | None = None,
-    *,
-    upload: upload_index.Upload | None = None,
-) -> dict:
-    """在同一事务中原子写入指定用户的文档元信息与全部切片向量（失败自动回滚）。"""
-    if not chunks or len(chunks) != len(embeddings):
-        raise ValueError("切片数量与向量数量不匹配或为空")
-
-    doc_id = uuid.uuid4().hex[:12]
-    now = _now_iso()
-
-    with get_conn(db_path) as conn:
-        conn.execute(
-            """
-            INSERT INTO documents (
-                id, user_id, filename, file_size, chunk_count, embedding_model, created_at
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (doc_id, user_id, filename, file_size, len(chunks), embedding_model, now),
-        )
-
-        # 将每个向量转成紧凑的 float32 二进制字节（BLOB），省空间且读取极快
-        chunk_rows = [
-            (
-                doc_id,
-                idx + 1,
-                text,
-                np.asarray(vec, dtype=np.float32).tobytes(),
-            )
-            for idx, (text, vec) in enumerate(zip(chunks, embeddings))
-        ]
-        conn.executemany(
-            """
-            INSERT INTO doc_chunks (doc_id, chunk_index, content, embedding)
-            VALUES (?, ?, ?, ?)
-            """,
-            chunk_rows,
-        )
-        if upload:
-            upload.publish(conn, doc_id)
-
-    return {
-        "id": doc_id,
-        "user_id": user_id,
-        "filename": filename,
-        "file_size": file_size,
-        "chunk_count": len(chunks),
-        "embedding_model": embedding_model,
-        "created_at": now,
-    }
-
-
-def list_documents(
-    user_id: str,
-    db_path: Path | None = None,
-) -> list[dict]:
-    """查询指定用户在知识库中已上传的全部文档（按上传时间倒序）。"""
-    with get_conn(db_path) as conn:
-        rows = conn.execute(
-            """
-            SELECT id, user_id, filename, file_size, chunk_count, embedding_model, created_at
-            FROM documents
-            WHERE user_id = ?
-            ORDER BY created_at DESC
-            """,
-            (user_id,),
-        ).fetchall()
-    return [dict(row) for row in rows]
-
-
-def delete_document(
-    doc_id: str,
-    user_id: str,
-    db_path: Path | None = None,
-) -> bool:
-    """删除指定用户的文档（外键级联自动清空 doc_chunks 中对应的切片与向量）。"""
-    with get_conn(db_path) as conn:
-        cursor = conn.execute(
-            "DELETE FROM documents WHERE id = ? AND user_id = ?",
-            (doc_id, user_id),
-        )
-        return cursor.rowcount > 0
-
-
-def get_all_chunks(
-    user_id: str,
-    db_path: Path | None = None,
-) -> list[dict]:
-    """仅加载指定用户的文档切片及其二进制向量，从底层杜绝跨用户 RAG 检索泄漏。"""
-    with get_conn(db_path) as conn:
-        rows = conn.execute(
-            """
-            SELECT
-                c.id,
-                c.doc_id,
-                c.chunk_index,
-                c.content,
-                c.embedding,
-                d.filename,
-                d.embedding_model
-            FROM doc_chunks AS c
-            JOIN documents AS d ON c.doc_id = d.id
-            WHERE d.user_id = ?
-            ORDER BY c.doc_id, c.chunk_index ASC
-            """,
-            (user_id,),
-        ).fetchall()
-    return [dict(row) for row in rows]

@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 import hashlib
 import json
+import os
 import sqlite3
 import time
 import uuid
@@ -77,17 +78,38 @@ class Pending(Exception):
         self.upload_id = upload_id
 
 
+def _source(endpoint, model):
+    # 版本为空时严格保留 a4028ec 指纹的 JSON 结构，避免升级后重复计费。
+    revision = os.getenv("EMBEDDING_REVISION", "").strip()
+    return [endpoint, model, revision] if revision else [endpoint, model]
+
+
+def _digest(parts):
+    data = json.dumps(parts, ensure_ascii=False).encode()
+    return hashlib.sha256(data).hexdigest()
+
+
+def space_id(endpoint, model):
+    """只保存向量空间摘要，避免端点地址或查询参数进入公开元数据。"""
+    return _digest(_source(endpoint, model))
+
+
+def fingerprint(endpoint, model, chunks):
+    return _digest([*_source(endpoint, model), chunks])
+
+
 @dataclass(frozen=True)
 class Upload:
     user_id: str
     fingerprint: str
     owner: str
+    space: str
 
     @classmethod
     def prepare(cls, user_id, chunks, endpoint, model):
         # 按实际发给模型的有序切片计算，保留切片边界，排除文件名和密钥。
-        data = json.dumps([endpoint, model, chunks], ensure_ascii=False).encode()
-        return cls(user_id, hashlib.sha256(data).hexdigest(), uuid.uuid4().hex)
+        return cls(user_id, fingerprint(endpoint, model, chunks), uuid.uuid4().hex,
+                   space_id(endpoint, model))
 
     @property
     def key(self):

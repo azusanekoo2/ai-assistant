@@ -136,9 +136,11 @@ async def execute_agent_tool(
         enriched_hits: list[dict] = []
         for idx, hit in enumerate(hits, start=1):
             enriched_hits.append({"type": "doc", **hit})
+            match = (f"关键词分 {hit['keyword_score']:.2f}" if hit.get("match_mode") == "keyword"
+                     else f"语义相似度 {hit['vector_score']:.2f}, 关键词分 {hit['keyword_score']:.2f}")
             formatted.append(
                 f"[{idx}] 来源：{hit['filename']} #片段{hit['chunk_index']} "
-                f"(语义相似度 {hit['vector_score']:.2f}, 关键词分 {hit['keyword_score']:.2f})\n"
+                f"({match})\n"
                 f"{hit['content']}"
             )
         return "\n\n---\n\n".join(formatted), enriched_hits

@@ -1,0 +1,103 @@
+"""离线检索基准。用固定的合成中文资料、模拟查询向量和独立的临时 SQLite。"""
+
+import argparse
+import asyncio
+import gc
+from itertools import count
+import json
+import os
+from pathlib import Path
+from statistics import median
+import sys
+import tempfile
+import time
+import tracemalloc
+from unittest.mock import patch
+import uuid
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def seed(db, rag, path, size, dims):
+    db.init_db(path)
+    uid = db.create_user("benchmark", "unused", path)["id"]
+    rng = np.random.default_rng(202612)
+    query = rng.standard_normal(dims, dtype=np.float32)
+    _, url, model = rag.get_embedding_config()
+    text = (ROOT / "docs/sample-rag-handbook.md").read_text(encoding="utf-8").strip()
+    ids = count(1)
+    for start in range(0, size, 128):
+        n = min(128, size - start)
+        chunks = []
+        vectors = rng.standard_normal((n, dims), dtype=np.float32)
+        for j in range(n):
+            i = j + start
+            offset = (i * 421) % len(text)
+            prefix = f"档案 {i:08d}\n"
+            if i % 139 == 0:
+                prefix += "ERR-E407 维修分机\n"
+                vectors[j] += query * (0.5 + i % 7 / 10)
+            chunks.append(prefix + (text + text)[offset:offset + 440])
+        job = rag.upload_index.Upload.prepare(uid, chunks, url, model)
+        with db.get_conn(path) as conn:
+            job.claim(conn)
+        # 固定文档顺序，保证两次测试时 RRF 的同分顺序一致。
+        with patch.object(uuid, "uuid4", return_value=uuid.UUID(int=next(ids) << 80)):
+            db.create_document_with_chunks(
+                uid, f"sample-{start}.txt", sum(len(c.encode()) for c in chunks), model,
+                chunks, list(vectors), path, upload=job,
+            )
+    return uid, query.tolist(), model
+
+
+async def benchmark(args):
+    sys.path.insert(0, str(args.backend_dir.resolve()))
+    import db
+    import rag
+
+    os.environ.update(
+        EMBEDDING_API_KEY="offline", EMBEDDING_MODEL="synthetic",
+        EMBEDDING_BASE_URL="https://example.invalid/", EMBEDDING_REVISION="",
+    )
+    for size in args.sizes:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "corpus.db"
+            uid, vector, model = seed(db, rag, path, size, args.dimensions)
+
+            async def embed(_texts):
+                return [vector], model
+
+            async def search():
+                return await rag.hybrid_search(uid, "ERR-E407 维修分机", db_path=path)
+
+            with patch.object(rag, "embed_texts", embed):
+                first = await search()
+                assert first and len(first) <= 4
+                timings = []
+                for _ in range(args.repeats):
+                    t = time.perf_counter()
+                    hits = await search()
+                    timings.append(1000 * (time.perf_counter() - t))
+                    assert hits == first
+                gc.collect()
+                tracemalloc.start()
+                assert await search() == first
+                _, peak = tracemalloc.get_traced_memory()
+                tracemalloc.stop()
+            print(json.dumps({
+                "chunks": size, "dimensions": args.dimensions, "runs": args.repeats,
+                "median_ms": round(median(timings), 2),
+                "peak_traced_mib": round(peak / (1024 ** 2), 2),
+                "top": [h["content"].splitlines()[0].split()[-1] for h in first],
+            }), flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sizes", type=int, nargs="+", default=[32, 1000, 5000])
+    parser.add_argument("--dimensions", type=int, default=3072)
+    parser.add_argument("--repeats", type=int, default=5)
+    parser.add_argument("--backend-dir", type=Path, default=ROOT / "backend")
+    asyncio.run(benchmark(parser.parse_args()))

@@ -244,6 +244,8 @@ async def upload_document(
         if exc.upload_id:
             payload.update(status="pending", upload_id=exc.upload_id)
         return JSONResponse(payload, status_code=409, headers=_upload_headers(pending=True))
+    except rag.InvalidEmbedding as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception:

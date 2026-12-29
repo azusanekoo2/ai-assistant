@@ -14,18 +14,21 @@ import re
 from pathlib import Path
 
 import numpy as np
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, OpenAIError
 from pypdf import PdfReader
 
 import db
+import document_store
+import retrieval
+from retrieval import RRF_K, rank_chunks_hybrid, tokenize as _tokenize_for_keyword
 import upload_index
+from vector_data import InvalidEmbedding, checked_vector
 
 ALLOWED_EXTENSIONS = {".txt", ".md", ".pdf"}
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 单文件上限 10 MB
 CHUNK_SIZE = 500
 CHUNK_OVERLAP = 80
 EMBED_BATCH_SIZE = 32  # 单次向量化请求最大条数，防止长文档超限
-RRF_K = 60  # RRF 融合平滑常数（工业界标准默认 60）
 
 
 def get_embedding_config() -> tuple[str, str, str]:
@@ -160,29 +163,29 @@ def split_text(
 # ==================== 第 3 步：调用 Embedding API 向量化 ====================
 
 
-async def embed_texts(texts: list[str]) -> tuple[list[list[float]], str]:
-    """分批调用 OpenAI 兼容 Embedding API（默认 Gemini），返回向量列表与模型名。"""
+async def embed_texts(texts: list[str]) -> tuple[list[np.ndarray], str]:
+    """逐批检查模型响应并压缩为 float32，避免长期持有大量 Python 浮点对象。"""
     api_key, base_url, model = get_embedding_config()
-    if not api_key or "请替换" in api_key:
-        raise RuntimeError(
-            "尚未配置有效的 EMBEDDING_API_KEY，请先编辑 backend/.env 填入 Gemini Key 并重启后端。"
-        )
+    if not is_embedding_configured():
+        raise RuntimeError("尚未配置有效的 EMBEDDING_API_KEY，请先配置向量模型密钥。")
 
-    client = AsyncOpenAI(api_key=api_key, base_url=base_url)
-    all_vectors: list[list[float]] = []
-
-    for start in range(0, len(texts), EMBED_BATCH_SIZE):
-        batch = texts[start : start + EMBED_BATCH_SIZE]
-        resp = await client.embeddings.create(model=model, input=batch)
-        # 兼容 OpenAI 与 Gemini：Gemini 兼容端点可能返回 item.index=None，
-        # 仅当所有条目均携带有效整数 index 时才按 index 排序，否则保持返回顺序
-        if all(item.index is not None for item in resp.data):
-            ordered = sorted(resp.data, key=lambda item: item.index)
-        else:
+    vectors = []
+    async with AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=60.0) as client:
+        for start in range(0, len(texts), EMBED_BATCH_SIZE):
+            batch = texts[start:start + EMBED_BATCH_SIZE]
+            resp = await client.embeddings.create(model=model, input=batch)
             ordered = list(resp.data)
-        all_vectors.extend([item.embedding for item in ordered])
-
-    return all_vectors, model
+            if len(ordered) != len(batch):
+                raise InvalidEmbedding("向量服务返回的数量与切片不符")
+            # 兼容 Gemini 所有 index 均为空的情况。索引不完整或重复时不能静默错配。
+            indices = [item.index for item in ordered]
+            if any(i is not None for i in indices):
+                if not all(type(i) is int for i in indices) or sorted(indices) != list(range(len(batch))):
+                    raise InvalidEmbedding("向量服务返回的切片序号无效")
+                ordered.sort(key=lambda item: item.index)
+            for item in ordered:
+                vectors.append(checked_vector(item.embedding, vectors[0].size if vectors else None))
+    return vectors, model
 
 
 class UploadBusy(Exception):
@@ -275,127 +278,26 @@ async def ingest_document(
 # ==================== 第 4 步：混合检索（向量余弦相似度 + 关键词 + RRF） ====================
 
 
-def _tokenize_for_keyword(text: str) -> set[str]:
-    """零依赖轻量分词：提取英文/数字词 + 中文 2-gram，兼顾中英文与代码名词。"""
-    lowered = text.lower()
-    tokens: set[str] = set()
-
-    # 英文单词、数字、下划线标识符（如 fastapi, sqlite3, rrf）
-    for word in re.findall(r"[a-z0-9_]{2,}", lowered):
-        tokens.add(word)
-
-    # 中文连续汉字切分为 2-gram（如“数据库主键” → 数据/据库/库主/主键）
-    for seg in re.findall(r"[\u4e00-\u9fff]+", lowered):
-        if len(seg) == 1:
-            tokens.add(seg)
-        else:
-            for i in range(len(seg) - 1):
-                tokens.add(seg[i : i + 2])
-
-    return tokens
-
-
-def rank_chunks_hybrid(
-    query: str,
-    query_vector: list[float],
-    all_chunks: list[dict],
-    top_k: int = 4,
-) -> list[dict]:
-    """纯计算核心（无网络 IO，便于单元测试）：用余弦相似度 + 关键词 + RRF 融合排序。"""
-    if not all_chunks:
-        return []
-
-    q_vec = np.asarray(query_vector, dtype=np.float32)
-    q_norm = float(np.linalg.norm(q_vec))
-    query_tokens = _tokenize_for_keyword(query)
-
-    scored_items: list[dict] = []
-    for chunk in all_chunks:
-        # 路 1：向量余弦相似度 = (a · b) / (|a| * |b|)，越接近 1 语义越相似
-        c_vec = np.frombuffer(chunk["embedding"], dtype=np.float32)
-        c_norm = float(np.linalg.norm(c_vec))
-        if q_norm > 0 and c_norm > 0 and c_vec.shape == q_vec.shape:
-            vec_score = float(np.dot(q_vec, c_vec) / (q_norm * c_norm))
-        else:
-            vec_score = 0.0
-
-        # 路 2：关键词覆盖率打分
-        if query_tokens:
-            chunk_tokens = _tokenize_for_keyword(chunk["content"])
-            kw_score = len(query_tokens & chunk_tokens) / len(query_tokens)
-        else:
-            kw_score = 0.0
-
-        scored_items.append(
-            {
-                "doc_id": chunk["doc_id"],
-                "filename": chunk["filename"],
-                "chunk_index": chunk["chunk_index"],
-                "content": chunk["content"],
-                "vector_score": vec_score,
-                "keyword_score": kw_score,
-            }
-        )
-
-    # 按向量相似度排第 1 路名次（1-based）
-    vec_order = sorted(
-        range(len(scored_items)),
-        key=lambda i: scored_items[i]["vector_score"],
-        reverse=True,
-    )
-    vec_rank = {idx: rank + 1 for rank, idx in enumerate(vec_order)}
-
-    # 按关键词命中排第 2 路名次（只给真正命中的片段计名次）
-    kw_hits = [i for i, item in enumerate(scored_items) if item["keyword_score"] > 0]
-    kw_order = sorted(
-        kw_hits,
-        key=lambda i: scored_items[i]["keyword_score"],
-        reverse=True,
-    )
-    kw_rank = {idx: rank + 1 for rank, idx in enumerate(kw_order)}
-
-    # RRF（倒数排名融合）：同时兼顾语义理解与精确词面命中
-    results: list[dict] = []
-    for i, item in enumerate(scored_items):
-        # 过滤掉语义极不相关且关键词零命中的纯噪声片段
-        if item["vector_score"] < 0.25 and item["keyword_score"] == 0:
-            continue
-
-        rrf_score = 1.0 / (RRF_K + vec_rank[i])
-        if i in kw_rank:
-            rrf_score += 1.0 / (RRF_K + kw_rank[i])
-
-        results.append(
-            {
-                "doc_id": item["doc_id"],
-                "filename": item["filename"],
-                "chunk_index": item["chunk_index"],
-                "content": item["content"],
-                "vector_score": round(item["vector_score"], 4),
-                "keyword_score": round(item["keyword_score"], 4),
-                "score": round(rrf_score, 4),
-            }
-        )
-
-    results.sort(key=lambda x: x["score"], reverse=True)
-    return results[:top_k]
-
-
 async def hybrid_search(
     user_id: str,
     query: str,
     top_k: int = 4,
     db_path: Path | None = None,
 ) -> list[dict]:
-    """对外统一检索入口：将提问向量化，并仅在该用户的知识库切片中执行混合检索。"""
-    all_chunks = db.get_all_chunks(user_id=user_id, db_path=db_path)
-    if not all_chunks:
+    """仅在本账户存在兼容索引时请求模型。向量不可用时保留关键词检索。"""
+    if not query.strip() or top_k <= 0:
         return []
-
-    vectors, _ = await embed_texts([query])
-    return rank_chunks_hybrid(
-        query=query,
-        query_vector=vectors[0],
-        all_chunks=all_chunks,
-        top_k=top_k,
+    _, endpoint, model = get_embedding_config()
+    space = upload_index.space_id(endpoint, model)
+    vector = None
+    if await asyncio.to_thread(document_store.has_vectors, user_id, endpoint, model, db_path):
+        try:
+            vectors, response_model = await embed_texts([query])
+            if len(vectors) == 1 and model == response_model:
+                vector = checked_vector(vectors[0])
+        except (OpenAIError, InvalidEmbedding, RuntimeError, OSError):
+            # 不回显供应商请求体、密钥或错误全文。取消信号仍正常向上传递。
+            pass
+    return await asyncio.to_thread(
+        retrieval.search, user_id, query, vector, space, model, top_k, db_path,
     )
