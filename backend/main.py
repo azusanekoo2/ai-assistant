@@ -228,8 +228,13 @@ def get_session_messages(
     current_user: dict = Depends(auth.get_current_user),
     limit: int | None = Query(default=None, ge=1, le=100),
     before_id: int | None = Query(default=None, ge=1, le=2**63 - 1),
+    after_id: int | None = Query(default=None, ge=1, le=2**63 - 1),
+    around_id: int | None = Query(default=None, ge=1, le=2**63 - 1),
 ):
-    page = db.message_page(current_user["id"], session_id, limit=limit, before_id=before_id)
+    if sum(cursor is not None for cursor in (before_id, after_id, around_id)) > 1:
+        raise HTTPException(status_code=400, detail="每次只能指定一个消息位置")
+    page = db.message_page(current_user["id"], session_id, limit=limit, before_id=before_id,
+                           after_id=after_id, around_id=around_id)
     if page is None:
         raise HTTPException(status_code=404, detail="会话不存在")
     return page

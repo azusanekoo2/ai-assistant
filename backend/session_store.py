@@ -63,22 +63,21 @@ def search_sessions(
     if not cleaned:
         return list_sessions(user_id=user_id, db_path=db_path)
 
-    # 字面匹配。搜索词中的 % 和 _ 不会充当通配符。每个会话只查到第一处命中。
+    # 从每个会话的末尾反向定位最新的字面命中。只返回有界摘要，历史正文按需读取。
     with get_conn(db_path) as conn:
         rows = conn.execute(
-            """
-            SELECT s.id, s.user_id, s.title, s.created_at, s.updated_at
-            FROM sessions AS s
-            WHERE s.user_id = ?
-              AND (instr(lower(s.title), lower(?)) > 0 OR EXISTS (
-                  SELECT 1 FROM messages m
-                  WHERE m.session_id = s.id AND instr(lower(m.content), lower(?)) > 0
-              ))
-            ORDER BY s.updated_at DESC, s.id DESC
-            """,
-            (user_id, cleaned, cleaned),
-        ).fetchall()
-    return [dict(row) for row in rows]
+            """SELECT s.id, s.user_id, s.title, s.created_at, s.updated_at,
+                      m.id AS match_id,
+                      substr(m.content, max(1, instr(lower(m.content), lower(?)) - 24), 96) AS excerpt
+               FROM sessions s LEFT JOIN messages m ON m.session_id=s.id AND m.id=(
+                   SELECT recent.id FROM messages recent WHERE recent.session_id=s.id
+                   AND instr(lower(recent.content), lower(?)) > 0 ORDER BY recent.id DESC LIMIT 1
+               )
+               WHERE s.user_id = ? AND (instr(lower(s.title), lower(?)) > 0 OR m.id IS NOT NULL)
+               ORDER BY s.updated_at DESC, s.id DESC""",
+            (cleaned, cleaned, user_id, cleaned),
+        )
+        return [dict(row) for row in rows]
 
 
 def get_session(session_id: str, user_id: str, db_path: Path | None = None) -> dict | None:
@@ -206,13 +205,16 @@ def _row_to_message(row: sqlite3.Row) -> dict:
     }
 
 
-def _history(conn, user_id, session_id, *, limit, before_id=None):
+def _history(conn, user_id, session_id, *, limit, before_id=None, after_id=None):
     sql = """SELECT m.* FROM messages m JOIN sessions s ON s.id = m.session_id
              WHERE s.user_id = ? AND s.id = ?"""
     params = [user_id, session_id]
     if before_id is not None:
         sql += " AND m.id < ?"
         params.append(before_id)
+    if after_id is not None:
+        rows = conn.execute(sql + " AND m.id > ? ORDER BY m.id LIMIT ?", (*params, after_id, limit))
+        return [_row_to_message(row) for row in rows]
     if limit is None:
         rows = conn.execute(sql + " ORDER BY m.id", params)
         return [_row_to_message(row) for row in rows]
@@ -233,7 +235,27 @@ def get_messages(
         return _history(conn, user_id, session_id, limit=limit, before_id=before_id)
 
 
-def message_page(user_id, session_id, *, limit=None, before_id=None, db_path=None):
+def _around(conn, user_id, session_id, target, size):
+    """新旧两侧分别按消息主键取有限条。靠近会话首尾时用另一侧填满一页。"""
+    hit = conn.execute(
+        """SELECT m.* FROM messages m JOIN sessions s ON s.id=m.session_id
+           WHERE s.user_id=? AND s.id=? AND m.id=?""", (user_id, session_id, target),
+    ).fetchone()
+    if not hit:
+        return None
+    past = _history(conn, user_id, session_id, limit=size, before_id=target)
+    future = _history(conn, user_id, session_id, limit=size, after_id=target)
+    left = min(len(past), max(size // 2, size - 1 - len(future)))
+    right = size - 1 - left
+    messages = past[len(past) - left:] + [_row_to_message(hit)] + future[:right]
+    return {
+        "messages": messages, "target_id": target, "has_more": len(past) > left,
+        "before_id": messages[0]["id"] if len(past) > left else None,
+        "after_id": messages[-1]["id"] if len(future) > right else None,
+    }
+
+
+def message_page(user_id, session_id, *, limit=None, before_id=None, after_id=None, around_id=None, db_path=None):
     """一次快照读取会话与消息。向前翻页用最早消息 ID，避免新增消息引起偏移重复。"""
     with get_conn(db_path) as conn:
         conn.execute("BEGIN")
@@ -243,6 +265,15 @@ def message_page(user_id, session_id, *, limit=None, before_id=None, db_path=Non
         ).fetchone()
         if not session:
             return None
+        if around_id is not None:
+            page = _around(conn, user_id, session_id, around_id, limit or 30)
+            return {"session": dict(session), **page} if page else None
+        if after_id is not None:
+            size = limit or 30
+            rows = _history(conn, user_id, session_id, after_id=after_id, limit=size + 1)
+            more = len(rows) > size
+            return {"session": dict(session), "messages": rows[:size], "has_more": more,
+                    "after_id": rows[size - 1]["id"] if more else None}
         # 旧客户端不传分页参数时仍返回全部历史。
         page_size = limit if limit is not None else (30 if before_id is not None else None)
         messages = _history(conn, user_id, session_id, before_id=before_id,

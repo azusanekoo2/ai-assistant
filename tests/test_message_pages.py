@@ -85,3 +85,72 @@ class MessagePages(unittest.TestCase):
             self.assertEqual([s["id"] for s in db.search_sessions(self.a, query)], [self.first])
             self.assertEqual([s["id"] for s in db.search_sessions(self.b, query)], [self.outside])
         self.assertEqual(db.search_sessions(self.a, "f" * 60000), [])
+
+    def test_match_target_and_short_excerpt_survive_title_only_and_literal_chars(self):
+        db.add_message(self.first, "assistant", "早期 AB_5%", user_id=self.a)
+        db.add_message(self.outside, "assistant", "秘密 AB_5%", user_id=self.b)
+        last = db.add_message(self.first, "assistant", "值" * 180 + "AB_5%" + "班" * 180, user_id=self.a)
+        db.add_message(self.first, "assistant", "ABa55", user_id=self.a)
+        title = db.create_session(self.a, title="ab_5% 标题")
+        matches = db.search_sessions(self.a, "ab_5%")
+        self.assertEqual([m["id"] for m in matches], [title["id"], self.first])
+        self.assertIsNone(matches[0]["match_id"])
+        self.assertIsNone(matches[0]["excerpt"])
+        self.assertEqual(matches[1]["match_id"], last["id"])
+        self.assertIn("AB_5%", matches[1]["excerpt"])
+        self.assertLessEqual(len(matches[1]["excerpt"]), 96)
+        self.assertNotIn("秘密", str(matches))
+
+    def test_anchored_window_with_interleaving_forward_backward_and_new_messages(self):
+        items = []
+        for i in range(63):
+            items.append(db.add_message(self.first, "user", f"target {i}", user_id=self.a))
+            db.add_message(self.second, "user", "elsewhere", user_id=self.a)
+        center = items[22]["id"]
+        page = self.get(self.first, around_id=center, limit=9).json()
+        self.assertEqual(page["target_id"], center)
+        self.assertEqual(page["messages"], items[18:27])
+        self.assertEqual(page["before_id"], items[18]["id"])
+        self.assertEqual(page["after_id"], items[26]["id"])
+        items.append(db.add_message(self.first, "assistant", "newer", user_id=self.a))
+        before, after, loaded = page["before_id"], page["after_id"], page["messages"]
+        while before:
+            earlier = self.get(self.first, before_id=before, limit=11).json()
+            self.assertLess(earlier["messages"][-1]["id"], before)
+            loaded = earlier["messages"] + loaded
+            before = earlier["before_id"]
+        while after:
+            later = self.get(self.first, after_id=after, limit=11).json()
+            self.assertGreater(later["messages"][0]["id"], after)
+            loaded += later["messages"]
+            after = later["after_id"]
+        self.assertEqual(loaded, items)
+        self.assertEqual(self.get(self.first, after_id=loaded[-1]["id"]).json()["messages"], [])
+
+    def test_anchor_edges_and_small_pages(self):
+        items = [db.add_message(self.first, "user", f"item {i}", user_id=self.a) for i in range(13)]
+        for n in (1, 2, 6, 13, 20):
+            for i in (0, 1, 7, 11, 12):
+                with self.subTest(n=n, i=i):
+                    page = self.get(self.first, around_id=items[i]["id"], limit=n).json()
+                    rows = page["messages"]
+                    self.assertEqual(len(rows), min(n, len(items)))
+                    self.assertIn(items[i], rows)
+                    self.assertEqual(rows, items[items.index(rows[0]):items.index(rows[-1]) + 1])
+                    self.assertEqual(bool(page["before_id"]), rows[0] != items[0])
+                    self.assertEqual(bool(page["after_id"]), rows[-1] != items[-1])
+
+    def test_anchor_must_be_in_owned_session_and_position_exclusive(self):
+        owned = db.add_message(self.first, "user", "mine", user_id=self.a)["id"]
+        another = db.add_message(self.second, "user", "also mine", user_id=self.a)["id"]
+        foreign = db.add_message(self.outside, "user", "secret", user_id=self.b)["id"]
+        for target in [another, foreign, 2**63 - 1]:
+            self.assertEqual(self.get(self.first, around_id=target).status_code, 404)
+        self.assertEqual(self.get(self.first, self.b, around_id=owned).status_code, 404)
+        self.assertEqual(self.get(self.first, self.b, after_id=owned).status_code, 404)
+        self.assertNotIn("secret", self.get(self.first, after_id=foreign).text)
+        for params in [dict(around_id=owned, before_id=another), dict(after_id=owned, before_id=another),
+                       dict(around_id=owned, after_id=another)]:
+            self.assertEqual(self.get(self.first, **params).status_code, 400)
+        for params in [dict(around_id=0), dict(after_id=-1), dict(around_id=2**63)]:
+            self.assertEqual(self.get(self.first, **params).status_code, 422)
