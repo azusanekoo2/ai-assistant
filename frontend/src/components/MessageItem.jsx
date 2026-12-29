@@ -1,4 +1,5 @@
 import { Globe, Search, Wrench } from 'lucide-react'
+import { scopeLabel } from '../documentScope'
 import ApprovalCard from './ApprovalCard'
 import { lazy, Suspense } from 'react'
 import SourcesCard from './SourcesCard'
@@ -21,7 +22,7 @@ export default function MessageItem({ msg, onResolveApproval, onReadSource, onRe
       <div data-history-message={msg.id} className="flex flex-col items-end gap-1.5">
         {msg.document_scope?.length > 0 && (
           <span className="max-w-[80%] truncate pr-2 text-xs text-[#B4B4B4]" title={msg.document_scope.map((d) => d.filename).join('、')}>
-            {msg.document_scope.length === 1 ? `仅查 ${msg.document_scope[0].filename}` : `仅查 ${msg.document_scope.length} 份资料`}
+            {scopeLabel(msg.document_scope)}
           </span>
         )}
         <div className="max-w-[78%] rounded-3xl bg-[#2F2F2F] px-4.5 py-3 text-[15px] leading-[1.7] whitespace-pre-wrap break-words text-[#ECECEC]">

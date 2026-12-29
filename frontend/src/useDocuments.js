@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { deleteDocument, fetchLibrary, renameDocument } from './api/documents'
+import { currentScope, focusScope } from './documentScope'
 import { createUploadQueue } from './uploadQueue'
 
 function lastScope(messages) {
@@ -16,8 +17,11 @@ export default function useDocuments({ documents: initialDocuments, pendingUploa
   const [panel, setPanel] = useState(null)
   const [removing, setRemoving] = useState(null)
   const [selected, setScope] = useState(() => lastScope(messages))
-  const scope = selected.map((d) => documents.find((doc) => doc.id === d.id) || { ...d, missing: true })
-  const missing = scope.some((d) => d.missing)
+  const scope = currentScope(selected, documents)
+  const focus = scope[0]?.focus
+  const focusLimit = backendInfo.focusLimit
+  const setFocus = (value) => setScope(focusScope(scope, value))
+  const missing = scope.some((d) => d.missing) || Boolean(focus && !focusLimit)
   const revision = useRef(0)
   const deleted = useRef(new Set())
   const refreshController = useRef(null)
@@ -102,6 +106,6 @@ export default function useDocuments({ documents: initialDocuments, pendingUploa
     documents, jobs, queue, remove, refresh, refreshing, error, rename,
     keywordOnly, setPreferKeyword,
     panel, open, close: () => setPanel(null), removing, confirmRemoval,
-    scope, missing, setScope, restoreScope: (history) => setScope(lastScope(history)),
+    scope, missing, focus, setFocus, focusLimit, setScope, restoreScope: (history) => setScope(lastScope(history)),
   }
 }

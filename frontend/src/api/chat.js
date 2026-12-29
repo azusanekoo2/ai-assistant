@@ -46,6 +46,7 @@ export async function streamChat({
   message,
   mode = 'fast',
   documentIds,
+  documentFocus,
   onSession,
   onToolEvent,
   onApprovalRequest,
@@ -63,6 +64,7 @@ export async function streamChat({
     body: JSON.stringify({
       session_id: sessionId || null,
       document_ids: documentIds,
+      document_focus: documentFocus,
       message,
       mode,
     }),

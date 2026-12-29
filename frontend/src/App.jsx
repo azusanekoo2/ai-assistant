@@ -22,6 +22,7 @@ export default function App() {
         status: health.key_configured ? 'ok' : 'no_key',
         model: health.model || 'deepseek-chat',
         maxSelected: health.max_selected_documents,
+        focusLimit: health.max_focus_excerpts,
         embeddingConfigured: Boolean(health.embedding_configured),
         keywordImport: Boolean(health.keyword_import),
         embeddingModel: health.embedding_model || '',

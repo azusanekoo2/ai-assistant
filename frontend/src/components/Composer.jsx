@@ -1,10 +1,12 @@
+import { coverageText, scopeLabel } from '../documentScope'
 import { useLayoutEffect } from 'react'
 import { ArrowUp, BookOpen, ChevronRight, Square, X } from 'lucide-react'
 
 export default function Composer({
   editor, input, setInput, mode, setMode, streaming, locked, onSend, onStop, library,
 }) {
-  const { scope, missing } = library
+  const { scope, missing, focus, focusLimit } = library
+  const coverage = coverageText(scope, focusLimit)
   useLayoutEffect(() => {
     const el = editor.current
     el.style.height = 'auto'
@@ -28,14 +30,26 @@ export default function Composer({
             >
               <BookOpen className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate">
-                {missing ? '所选资料已失效，请重新选择' : scope.length === 1 ? `仅查 ${scope[0].filename}` : `仅查 ${scope.length} 份资料`}
+                {scopeLabel(scope)}
               </span>
               <ChevronRight className="h-3.5 w-3.5 shrink-0" />
             </button>
+            {(focus || (focusLimit && !missing)) && (
+              <button type="button" className="ml-auto shrink-0 rounded-full bg-[#363636] px-2.5 py-1.5 text-[#DCDCDC] hover:bg-[#484848]"
+                onClick={() => {
+                  library.setFocus(focus ? undefined : { mode: 'overview' })
+                  editor.current?.focus()
+                }}>
+                {focus ? '切回检索' : '资料概览'}
+              </button>
+            )}
             <button type="button" title="清除资料范围" onClick={() => library.setScope([])} className="shrink-0 rounded-full p-1.5 hover:bg-white/10">
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
+        )}
+        {coverage && (
+          <p role="status" className="mb-1.5 px-2 text-xs leading-relaxed text-[#B4B4B4]">{coverage}</p>
         )}
         <div className="flex items-end gap-1 sm:gap-2">
           <button
@@ -47,7 +61,7 @@ export default function Composer({
           <textarea
             ref={editor} disabled={locked} rows={1} value={input} onKeyDown={handleKeyDown}
             onChange={(e) => setInput(e.target.value)}
-            aria-label="消息" placeholder={scope.length ? '向所选资料提问' : '给知识助手发消息'}
+            aria-label="消息" placeholder={focus?.mode === 'chunk' ? '询问这段原文' : scope.length ? '向所选资料提问' : '给知识助手发消息'}
             className="max-h-36 min-h-8 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-sm text-[#ECECEC] placeholder-[#9B9B9B] focus:outline-none"
           />
           <button

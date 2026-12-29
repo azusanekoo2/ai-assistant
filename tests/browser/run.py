@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "backend"))
 
 from tests.fake_chat import OfflineChat
+from tests.browser.focus import verify_focus
 from tests.browser.history import verify_history
 from tests.browser.streaming import verify_streaming
 from tests.browser.library import verify_library, verify_keyword, verify_semantic
@@ -291,6 +292,14 @@ def main():
                 verify_streaming(session_tab, capture)
             except Exception:
                 capture(session_tab, "failed-history")
+                raise
+            focus_tab = browser.new_page(viewport={"width": 1280, "height": 800})
+            focus_tab.on("pageerror", lambda err: errors.append(str(err)))
+            focus_tab.set_default_timeout(7500)
+            try:
+                verify_focus(focus_tab, base, register, embed, capture)
+            except Exception:
+                capture(focus_tab, "failed-focus")
                 raise
             assert not errors, errors
         except Exception:

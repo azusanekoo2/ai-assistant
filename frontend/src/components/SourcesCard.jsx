@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { sourceMatch } from '../documentScope'
 import CopyButton from './CopyButton'
 import {
   BookOpen,
@@ -15,12 +16,17 @@ export default function SourcesCard({ sources, onRead }) {
 
   const docCount = sources.filter((s) => s.type !== 'web').length
   const webCount = sources.filter((s) => s.type === 'web').length
-  const label =
-    docCount > 0 && webCount > 0
+  let label = `参考了 ${docCount} 处文档片段`
+  if (sources[0]?.match_mode === 'overview') {
+    label = sources.some((s) => s.sampled)
+      ? `抽取了 ${docCount} 个片段，未覆盖全文` : `已提供全部 ${docCount} 个原文片段`
+  } else if (sources[0]?.match_mode === 'chunk') {
+    label = '已提供指定原文片段'
+  } else if (webCount > 0) {
+    label = docCount > 0
       ? `参考了 ${docCount} 处文档片段与 ${webCount} 个网页`
-      : webCount > 0
-        ? `参考了 ${webCount} 个网页来源`
-        : `参考了 ${docCount} 处文档片段`
+      : `参考了 ${webCount} 个网页来源`
+  }
 
   return (
     <div className="mb-3 rounded-xl border border-[#303030] bg-[#1B1B1B] text-xs">
@@ -93,7 +99,7 @@ export default function SourcesCard({ sources, onRead }) {
                     {src.filename}（片段 {src.chunk_index}）
                   </span>
                   <span>
-                    {src.match_mode === 'keyword' ? '关键词匹配' : `相关度 ${Math.round((src.vector_score || 0) * 100)}%`}
+                    {sourceMatch(src)}
                   </span>
                 </div>
                 <p className="line-clamp-4 whitespace-pre-wrap leading-relaxed text-[#B4B4B4]">

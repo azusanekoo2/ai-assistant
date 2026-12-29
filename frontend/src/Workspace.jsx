@@ -142,9 +142,19 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
     requestAnimationFrame(() => editor.current?.focus())
   }
 
-  const prompts = library.scope.length
-    ? ['概括所选资料的要点，注明出处', '整理资料中的数字、日期和对应要求', '列出这几份资料涵盖的主题']
-    : SAMPLE_PROMPTS
+  const prompts = library.focus?.mode === 'chunk'
+    ? ['解释这段原文的意思', '列出这一段里的数字和对应要求', '把这段文字改写成更简明的要点']
+    : library.scope.length
+      ? ['概括所选资料的要点，注明出处', '整理资料中的数字、日期和对应要求', '列出所选资料涵盖的主题']
+      : SAMPLE_PROMPTS
+  const suggest = (prompt) => {
+    if (!library.scope.length) return handleSend(prompt)
+    if (library.missing || input.trim()) return editor.current?.focus()
+    // 概览会把抽取的原文发给对话模型。先展示范围，再由用户检查、编辑和发送。
+    if (!library.focus && library.focusLimit) library.setFocus({ mode: 'overview' })
+    setInput(prompt)
+    editor.current?.focus()
+  }
 
   return (
     <div className="flex h-dvh bg-[#212121] text-[#ECECEC]">
@@ -260,7 +270,8 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
                       <button
                         key={prompt}
                         type="button"
-                        onClick={() => handleSend(prompt)}
+                        onClick={() => suggest(prompt)}
+                        disabled={library.missing || Boolean(input.trim())}
                         className="rounded-2xl border border-[#343434] bg-[#2A2A2A]/60 p-3.5 text-left text-xs leading-relaxed text-[#D4D4D4] transition-colors hover:border-[#4A4A4A] hover:bg-[#2F2F2F]"
                       >
                         {prompt}

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, FileText, Loader2, MessageSquare, Pencil, Trash2, X } from 'lucide-react'
+import { focusScope } from '../documentScope'
 import ChunkNavigation from './ChunkNavigation'
 import CopyButton from './CopyButton'
 import SemanticUpgrade from './SemanticUpgrade'
@@ -166,6 +167,13 @@ export default function DocumentReader({ id, anchor, term, library, onApply, bac
                   <span>片段 {chunk.chunk_index}</span>
                   <div className="flex items-center gap-2">
                     {clean && <button type="button" className="text-[#DCDCDC] hover:underline" onClick={() => showContext(chunk.chunk_index)}>查看上下文</button>}
+                    {backendInfo.focusLimit && (
+                      <button type="button" disabled={library.locked} aria-label={`询问片段 ${chunk.chunk_index}`}
+                        className="rounded-full px-1.5 py-1 text-[#DCDCDC] hover:bg-white/10 disabled:opacity-50"
+                        onClick={() => onApply(focusScope([doc], { mode: 'chunk', chunk_index: chunk.chunk_index }))}>
+                        问这段
+                      </button>
+                    )}
                     <CopyButton iconOnly label="复制片段" title={`复制片段 ${chunk.chunk_index}`} text={chunk.content} />
                   </div>
                 </div>

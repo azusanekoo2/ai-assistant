@@ -78,13 +78,19 @@ class EmbeddingServer(BaseHTTPRequestHandler):
     def chat(self, payload):
         EmbeddingServer.chats += 1
         assert payload["stream"]
-        tools = {entry["function"]["name"] for entry in payload["tools"]}
-        assert tools == {"list_documents", "search_documents"}
-        if payload["messages"][-1]["role"] == "tool":
+        tools = {entry["function"]["name"] for entry in payload.get("tools", [])}
+        if not tools:
+            info = json.loads(payload["messages"][-1]["content"])
+            assert info["mode"] == "overview" and len(info["excerpts"]) == 12
+            assert all("unrelated" in s["content"] and s["sampled"] for s in info["excerpts"])
+            assert "tool_choice" not in payload
+            delta, finish = {"content": "概览完成。"}, "stop"
+        elif payload["messages"][-1]["role"] == "tool":
             text = payload["messages"][-1]["content"]
             assert "evidence" in text and "unrelated" not in text
             delta, finish = {"content": "找到模拟依据。"}, "stop"
         else:
+            assert tools == {"list_documents", "search_documents"}
             delta = {"tool_calls": [{
                 "index": 0, "id": "call_1", "type": "function",
                 "function": {"name": "search_documents", "arguments": '{"query":"evidence"}'},
@@ -171,6 +177,11 @@ def verify():
         assert api("/api/documents/search?q=evidence", token=other)["documents"] == []
         upgraded = check_upgrade(user, other)
         session = check_chat(user, other, doc["id"])
+        overview = {"message": "请概括", "document_ids": [upgraded], "document_focus": {"mode": "overview"}}
+        events = api("/api/chat", overview, token=user)
+        assert len(events[1]["sources"]) == 12 and events[1]["sources"][-1]["sampled"]
+        assert "".join(e.get("content", "") for e in events) == "概览完成。"
+        assert EmbeddingServer.chats == 3 and EmbeddingServer.calls == 4
         separate = api("/api/documents", b"evidence", token=other, upload=True)
         assert not separate["reused"] and separate["id"] != doc["id"] and EmbeddingServer.calls == 5
         assert api("/api/documents", b"evidence", token=other, upload=True)["id"] == separate["id"]
@@ -180,7 +191,7 @@ def verify():
         assert api("/api/documents", token=other)["documents"] == []
         assert api(chunks, token=user)["chunks"][0]["content"] == "evidence"
         STATE.write_text(json.dumps({**state, "id": doc["id"], "upgraded": upgraded, "session": session}))
-        print("PASS image, static assets, MCP, JWT, real SDK embeddings, async upgrade, scoped SSE, ownership")
+        print("PASS image, static assets, MCP, JWT, real SDK embeddings, async upgrade, scoped SSE, overview, ownership")
     else:
         state = json.loads(STATE.read_text())
         doc_id = state.pop("id")

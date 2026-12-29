@@ -54,6 +54,7 @@ export default function useChatTurn({ history, library, streamRef, mode, onSessi
         sessionId: history.currentSession?.id,
         message: text,
         mode,
+        documentFocus: library.focus,
         documentIds: library.scope.length ? library.scope.map((d) => d.id) : undefined,
         signal: controller.signal,
         onSession: (session) => {
