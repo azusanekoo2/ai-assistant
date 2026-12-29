@@ -37,10 +37,12 @@ class OfflineEmbeddings:
         self.started[key] = threading.Event()
         self.gates[key] = threading.Event()
 
-    async def __call__(self, texts):
+    async def __call__(self, texts, *, on_batch=None):
         import rag
         key = texts[0]
         self.calls[key] += 1
+        if on_batch:
+            await on_batch(min(len(texts), rag.EMBED_BATCH_SIZE))
         if key in self.started:
             self.started[key].set()
             async with asyncio.timeout(60):
@@ -215,6 +217,45 @@ def check_uploads(context, base, embed, full_wait, capture):
     return owner, second
 
 
+def verify_recovery(owner, second, embed, capture):
+    for tab in (owner, second):
+        tab.reload()
+        count(tab, 2)
+    files, lookups = [], []
+
+    def record(req):
+        if req.method == "POST" and req.url.endswith("/api/documents"):
+            files.append(req)
+        if req.url.endswith("/api/documents/preflight"):
+            lookups.append(req)
+
+    for tab in (owner, second):
+        tab.on("request", record)
+    text = "z" * (300 * 1024)
+    key = text[:500]
+    embed.block(key)
+    with owner.expect_response(lambda r: r.url.endswith("/api/documents") and r.request.method == "POST") as receipt:
+        send(owner, "大文件.txt", text)
+    assert receipt.value.status == 202
+    assert embed.started[key].wait(5)
+    send(second, "改名副本.md", text)
+    expect(second.get_by_text("相同文档正在处理", exact=False)).to_be_visible()
+    owner.reload()
+    expect(owner.get_by_role("progressbar")).to_have_attribute("value", "32")
+    capture(owner, "upload-progress")
+    embed.gates[key].set()
+    count(owner, 3)
+    count(second, 3)
+    expect(second.get_by_text("内容已存在", exact=False)).to_be_visible()
+    with owner.expect_response(lambda r: r.url.endswith("/api/documents/preflight")) as hit:
+        send(owner, "第三次.txt", text)
+    assert hit.value.json()["status"] == "completed"
+    expect(owner.get_by_text("内容已存在", exact=False)).to_be_visible()
+    assert len(files) == 1 and len(lookups) == 3 and embed.calls[key] == 1
+    assert all(len(r.post_data_buffer) < 180 for r in lookups)
+    print("PASS 3 x 300 KiB, 1 file POST, 3 small digest checks, 1 job, recovery on reload", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--full-wait", action="store_true")
@@ -233,8 +274,9 @@ def main():
         context.on("page", lambda page: page.on("pageerror", lambda err: errors.append(str(err))))
         context.set_default_timeout(7500)
         try:
-            _, tab = check_uploads(context, base, embed, args.full_wait, capture)
+            other, tab = check_uploads(context, base, embed, args.full_wait, capture)
             verify_library(tab, embed, capture)
+            verify_recovery(tab, other, embed, capture)
             assert not errors, errors
         except Exception:
             for idx, page in enumerate(context.pages):

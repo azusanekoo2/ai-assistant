@@ -1,6 +1,6 @@
 """用户级文档去重。短事务认领任务，向量化期间不持有 SQLite 写锁。"""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 import json
 import os
@@ -10,6 +10,8 @@ import uuid
 
 LEASE_SECONDS = 120
 RETRY_SECONDS = 5
+# 提取器或切片规则改变时更新，确保旧的原文件快速命中不会绕过新规则。
+PARSER_REVISION = "text-pdf-v1"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS document_uploads (
@@ -19,6 +21,11 @@ CREATE TABLE IF NOT EXISTS document_uploads (
     owner TEXT,
     expires_at REAL,
     upload_id TEXT,
+    source_key TEXT,
+    pending_filename TEXT,
+    total_chunks INTEGER NOT NULL DEFAULT 0,
+    processed_chunks INTEGER NOT NULL DEFAULT 0,
+    started_at REAL,
     PRIMARY KEY (user_id, fingerprint),
     CHECK ((doc_id IS NULL AND owner IS NOT NULL AND expires_at IS NOT NULL)
         OR (doc_id IS NOT NULL AND owner IS NULL AND expires_at IS NULL))
@@ -27,7 +34,8 @@ CREATE TABLE IF NOT EXISTS document_uploads (
 
 # 公开查询 ID 与指纹、写入租约分离。完成时保留，失败或被接管时失效。
 _LOOKUP = """
-    SELECT u.upload_id, u.doc_id, u.expires_at, d.filename, d.file_size, d.chunk_count,
+    SELECT u.upload_id, u.doc_id, u.expires_at, u.source_key, u.total_chunks, u.processed_chunks,
+           d.filename, d.file_size, d.chunk_count,
            d.embedding_model, d.created_at
     FROM document_uploads u LEFT JOIN documents d
       ON d.id = u.doc_id AND d.user_id = u.user_id
@@ -37,8 +45,22 @@ _LOOKUP = """
 
 def initialize(conn: sqlite3.Connection) -> None:
     conn.execute(SCHEMA)
-    if "upload_id" not in {r["name"] for r in conn.execute("PRAGMA table_info(document_uploads)")}:
-        conn.execute("ALTER TABLE document_uploads ADD COLUMN upload_id TEXT")
+    columns = {r["name"] for r in conn.execute("PRAGMA table_info(document_uploads)")}
+    for name, definition in {
+        "upload_id": "TEXT", "source_key": "TEXT", "pending_filename": "TEXT",
+        "total_chunks": "INTEGER NOT NULL DEFAULT 0", "processed_chunks": "INTEGER NOT NULL DEFAULT 0",
+        "started_at": "REAL",
+    }.items():
+        if name not in columns:
+            conn.execute(f"ALTER TABLE document_uploads ADD COLUMN {name} {definition}")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_upload_source "
+        "ON document_uploads(user_id, source_key) WHERE source_key IS NOT NULL"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_upload_pending "
+        "ON document_uploads(user_id, expires_at) WHERE doc_id IS NULL"
+    )
     conn.execute(
         "UPDATE document_uploads SET upload_id = lower(hex(randomblob(16))) "
         "WHERE upload_id IS NULL AND doc_id IS NULL"
@@ -52,23 +74,58 @@ def initialize(conn: sqlite3.Connection) -> None:
 def _document(row, user_id):
     if row["filename"] is None:
         raise RuntimeError("文档索引异常")
-    doc = dict(row)
-    doc.pop("expires_at")
-    doc.pop("upload_id")
-    doc.update(id=doc.pop("doc_id"), user_id=user_id, reused=True)
-    return doc
+    # 显式选择字段，内部租约、摘要和任务编号都不属于文档元数据。
+    return {
+        "id": row["doc_id"], "user_id": user_id, "reused": True,
+        **{k: row[k] for k in ("filename", "file_size", "chunk_count", "embedding_model", "created_at")},
+    }
 
 
-def get_status(conn: sqlite3.Connection, user_id: str, upload_id: str) -> dict | None:
-    """查询不会续租、接管、重传或调用模型。已删除和不属于当前用户的任务均不可见。"""
-    row = conn.execute(_LOOKUP + " AND u.upload_id = ?", (user_id, upload_id)).fetchone()
+def _status(row, user_id):
     if not row:
         return None
     if row["doc_id"] is not None:
         if row["filename"] is None:
             return None
         return {"status": "completed", "document": _document(row, user_id)}
-    return {"status": "pending" if row["expires_at"] > time.time() else "expired"}
+    if row["expires_at"] <= time.time():
+        return {"status": "expired"}
+    state = {"status": "pending"}
+    if row["total_chunks"] > 1:
+        state.update(total_chunks=row["total_chunks"], processed_chunks=row["processed_chunks"])
+    return state
+
+
+def get_status(conn: sqlite3.Connection, user_id: str, upload_id: str) -> dict | None:
+    """查询不会续租、接管、重传或调用模型。已删除和不属于当前用户的任务均不可见。"""
+    row = conn.execute(_LOOKUP + " AND u.upload_id = ?", (user_id, upload_id)).fetchone()
+    return _status(row, user_id)
+
+
+def lookup_source(conn, user_id, key):
+    """只读查找此前由服务端计算过的文件摘要。绝不根据客户端输入认领任务。"""
+    row = conn.execute(
+        _LOOKUP + " AND u.source_key = ? ORDER BY u.doc_id IS NULL, u.started_at DESC LIMIT 1",
+        (user_id, key),
+    ).fetchone()
+    result = _status(row, user_id)
+    if not result or result["status"] == "expired":
+        return {"status": "missing"}
+    if result["status"] == "pending":
+        result["upload_id"] = row["upload_id"]
+    return result
+
+
+def list_pending(conn, user_id):
+    """页面重载后可重新订阅的本账号任务。不暴露文件字节、指纹或租约。"""
+    return [dict(row) for row in conn.execute(
+        """SELECT upload_id, pending_filename AS filename, processed_chunks, total_chunks
+           FROM document_uploads
+           WHERE user_id = ? AND doc_id IS NULL AND expires_at > ?
+             AND upload_id IS NOT NULL AND pending_filename IS NOT NULL
+           ORDER BY started_at DESC LIMIT 100""",
+        (user_id, time.time()),
+    )]
 
 
 class Pending(Exception):
@@ -98,18 +155,26 @@ def fingerprint(endpoint, model, chunks):
     return _digest([*_source(endpoint, model), chunks])
 
 
+def source_key(user_id, endpoint, model, kind, size, sha256):
+    return _digest([PARSER_REVISION, user_id, _source(endpoint, model), kind, size, sha256])
+
+
 @dataclass(frozen=True)
 class Upload:
     user_id: str
     fingerprint: str
     owner: str
     space: str
+    total_chunks: int
+    upload_id: str = field(default_factory=lambda: uuid.uuid4().hex)
+    filename: str | None = None
+    source: str | None = None
 
     @classmethod
-    def prepare(cls, user_id, chunks, endpoint, model):
+    def prepare(cls, user_id, chunks, endpoint, model, *, filename=None, source=None):
         # 按实际发给模型的有序切片计算，保留切片边界，排除文件名和密钥。
         return cls(user_id, fingerprint(endpoint, model, chunks), uuid.uuid4().hex,
-                   space_id(endpoint, model))
+                   space_id(endpoint, model), len(chunks), filename=filename, source=source)
 
     @property
     def key(self):
@@ -122,19 +187,31 @@ class Upload:
         now = time.time()
         if row:
             if row["doc_id"] is not None:
+                if self.source and not row["source_key"]:
+                    # 旧版索引在服务端重新解析过文件且切片指纹相同时才补记摘要。
+                    conn.execute(
+                        """UPDATE document_uploads SET source_key = ?
+                           WHERE user_id = ? AND fingerprint = ? AND doc_id = ? AND source_key IS NULL""",
+                        (self.source, *self.key, row["doc_id"]),
+                    )
                 return _document(row, self.user_id)
             if row["expires_at"] > now:
                 raise Pending(row["upload_id"])
 
         # 并发首次认领或接管过期任务时，最终归属由原子写入决定。
         changed = conn.execute(
-            """INSERT INTO document_uploads(user_id, fingerprint, owner, expires_at, upload_id)
-               VALUES (?, ?, ?, ?, ?)
+            """INSERT INTO document_uploads(
+                   user_id, fingerprint, owner, expires_at, upload_id, source_key,
+                   pending_filename, total_chunks, started_at
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(user_id, fingerprint) DO UPDATE SET
                    owner = excluded.owner, expires_at = excluded.expires_at,
-                   upload_id = excluded.upload_id
+                   upload_id = excluded.upload_id, source_key = excluded.source_key,
+                   pending_filename = excluded.pending_filename, total_chunks = excluded.total_chunks,
+                   started_at = excluded.started_at, processed_chunks = 0
                WHERE doc_id IS NULL AND expires_at <= ?""",
-            (*self.key, self.owner, now + LEASE_SECONDS, uuid.uuid4().hex, now),
+            (*self.key, self.owner, now + LEASE_SECONDS, self.upload_id, self.source,
+             self.filename, self.total_chunks, now, now),
         ).rowcount
         if not changed:
             # 首次读取与写入之间已有其他请求认领或完成。此时仍在写事务中。
@@ -150,10 +227,19 @@ class Upload:
             (time.time() + LEASE_SECONDS, *self.key, self.owner),
         ).rowcount
 
+    def progress(self, conn, completed):
+        return conn.execute(
+            """UPDATE document_uploads SET processed_chunks = ?, expires_at = ?
+               WHERE user_id = ? AND fingerprint = ? AND owner = ?
+                 AND ? BETWEEN processed_chunks AND total_chunks""",
+            (completed, time.time() + LEASE_SECONDS, *self.key, self.owner, completed),
+        ).rowcount
+
     def publish(self, conn, doc_id):
         # 与文档和切片写入同一事务，旧任务在被接管后不能发布过时结果。
         if not conn.execute(
-            """UPDATE document_uploads SET doc_id = ?, owner = NULL, expires_at = NULL
+            """UPDATE document_uploads SET doc_id = ?, owner = NULL, expires_at = NULL,
+                   pending_filename = NULL, total_chunks = 0, processed_chunks = 0
                WHERE user_id = ? AND fingerprint = ? AND owner = ?
                  AND EXISTS (SELECT 1 FROM documents WHERE id = ? AND user_id = ?)""",
             (doc_id, *self.key, self.owner, doc_id, self.user_id),

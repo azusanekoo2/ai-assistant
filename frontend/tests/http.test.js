@@ -55,3 +55,65 @@ test('HTTP 409 retains task, retry header and backward compatible detail', async
   const request = uploadDocument(new File(['a'], 'a.txt'), new AbortController().signal)
   await assert.rejects(request, { status: 409, uploadId, retryAfter: '5', message: 'pending' })
 })
+
+test('large uploads check only the digest on a fast hit or live job', async () => {
+  setStoredToken('original')
+  const file = new File([new Uint8Array(256 * 1024)], 'anything.PDF')
+  const existing = { id: 'verified', reused: true, filename: 'first.pdf' }
+  const pending = { status: 'pending', upload_id: 'b'.repeat(32), processed_chunks: 3, total_chunks: 8 }
+  for (const result of [{ status: 'completed', document: existing }, pending]) {
+    globalThis.fetch = async (path, options) => {
+      assert.equal(path, '/api/documents/preflight')
+      assert.equal(options.headers.get('Authorization'), 'Bearer original')
+      const { kind, size, sha256 } = JSON.parse(options.body)
+      assert.equal(kind, 'pdf')
+      assert.equal(size, file.size)
+      assert.equal(sha256, '8a39d2abd3999ab73c34db2476849cddf303ce389b35826850f9a700589b4a90')
+      assert.ok(options.body.length < 128)
+      return Response.json(result, { headers: { 'Retry-After': '3' } })
+    }
+    assert.deepEqual(await uploadDocument(file), result.document ?? { ...pending, reused: true, retryAfter: '3' })
+  }
+})
+
+test('missing digest and old servers still send the file and accept 202', async () => {
+  setStoredToken('original')
+  const file = new File([new Uint8Array(256 * 1024)], 'file.md')
+  for (const status of [200, 404, 405]) {
+    let posts = 0
+    globalThis.fetch = async (path, options) => {
+      if (path.endsWith('/preflight')) {
+        assert.equal(JSON.parse(options.body).kind, 'text')
+        return Response.json({ status: 'missing' }, { status })
+      }
+      posts++
+      assert.equal(options.headers.get('Prefer'), 'respond-async')
+      assert.equal(options.body.get('file').size, file.size)
+      return Response.json({ status: 'pending', upload_id: 'owner' },
+        { status: 202, headers: { 'Retry-After': '4' } })
+    }
+    assert.deepEqual(await uploadDocument(file),
+      { status: 'pending', upload_id: 'owner', retryAfter: '4', reused: false })
+    assert.equal(posts, 1)
+  }
+})
+
+test('a transient preflight error never triggers a second request', async () => {
+  setStoredToken('original')
+  const file = new File([new Uint8Array(256 * 1024)], 'file.txt')
+  globalThis.fetch = async (path) => {
+    assert.equal(path, '/api/documents/preflight')
+    return Response.json({}, { status: 503 })
+  }
+  await assert.rejects(uploadDocument(file), { status: 503 })
+})
+
+test('account change while reading a file cancels digest and upload', async () => {
+  setStoredToken('original')
+  const bytes = Promise.withResolvers()
+  globalThis.fetch = async () => assert.fail('file must not leave the browser')
+  const result = uploadDocument({ size: 256 * 1024, name: 'mine.md', arrayBuffer: () => bytes.promise })
+  setStoredToken('new')
+  bytes.resolve(new ArrayBuffer(256 * 1024))
+  await assert.rejects(result, { name: 'AbortError' })
+})

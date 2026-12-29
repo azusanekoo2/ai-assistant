@@ -105,3 +105,45 @@ test('invalid files are rejected before sending and never held for retry', () =>
   queue.add([{ name: 'image.png', size: 20 }, { name: 'empty.md', size: 0 }, { name: 'big.pdf', size: 10485761 }])
   assert.ok(jobs().every((j) => j.state === 'error' && !j.canRetry))
 })
+
+test('reload restores each subscription once, reports progress, and never stores a file', async () => {
+  const waits = []
+  const { queue, jobs, docs } = fixture(() => assert.fail('unexpected POST'), (options) => {
+    const task = Promise.withResolvers()
+    waits.push({ options, task })
+    return task.promise
+  })
+  const active = { upload_id: 'a', filename: 'first.txt', processed_chunks: 32, total_chunks: 93 }
+  queue.restore([active, active, { ...active, upload_id: 'b' }])
+  queue.restore([active])
+  assert.equal(waits.length, 2)
+  assert.equal(jobs()[0].completed, 32)
+  assert.equal(jobs()[0].state, 'processing')
+  waits[0].options.onProgress({ processed_chunks: 64, total_chunks: 93 })
+  assert.equal(jobs()[0].completed, 64)
+  assert.equal(jobs()[0].total, 93)
+  assert.ok(!('uploadId' in jobs()[0]) && !('file' in jobs()[0]))
+  waits[0].task.resolve({ id: 'done', reused: true })
+  waits[1].task.reject(new Error('expired'))
+  await setImmediate()
+  assert.equal(docs[0].reused, false)
+  assert.equal(jobs()[1].canRetry, false)
+  assert.equal(jobs()[1].state, 'error')
+})
+
+test('late progress after pausing cannot update a restored job', async () => {
+  const started = Promise.withResolvers()
+  const result = Promise.withResolvers()
+  const { queue, jobs, docs } = fixture(() => assert.fail('unexpected POST'), (options) => {
+    started.resolve(options)
+    return result.promise
+  })
+  queue.restore([{ upload_id: 'one', filename: 'a.txt', processed_chunks: 2, total_chunks: 16 }])
+  const previous = await started.promise
+  queue.pause(1)
+  previous.onProgress({ processed_chunks: 8, total_chunks: 16 })
+  assert.equal(jobs()[0].completed, 2)
+  result.resolve({ id: 'late' })
+  await setImmediate()
+  assert.equal(docs.length, 0)
+})

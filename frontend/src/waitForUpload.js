@@ -28,9 +28,9 @@ function paused(message) {
   return Object.assign(new Error(message), { resumable: true })
 }
 
-/** 仅查询 409 返回的任务。暂停后可由用户继续查询，绝不自动重发文件。 */
+/** 跟进 202 回执、409 重复任务或刷新后恢复的任务。暂停后可由用户继续查询，绝不自动重发文件。 */
 export async function waitForUpload(
-  { uploadId, retryAfter, signal },
+  { uploadId, retryAfter, signal, onProgress },
   { check = fetchUploadStatus, sleep = wait, now = Date.now } = {},
 ) {
   const deadline = now() + POLL_BUDGET
@@ -59,6 +59,7 @@ export async function waitForUpload(
     if (result.status === 'completed' && result.document?.id) return result.document
     if (result.status === 'expired') throw new Error('处理已超时，可重新上传')
     if (result.status !== 'pending') throw paused('暂时无法确认进度')
+    onProgress?.(result)
     failures = 0
     delay = interval(result.retryAfter)
   }

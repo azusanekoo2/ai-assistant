@@ -5,11 +5,12 @@ const iconButton = 'shrink-0 rounded-md p-1.5 text-[#B4B4B4] hover:bg-[#383838] 
 const jobText = {
   uploading: '正在上传和处理',
   waiting: '相同文档正在处理，将自动更新',
+  processing: '正在建立索引，将自动更新',
   queued: '等待上传',
 }
 
 export function UploadItem({ job, queue }) {
-  const busy = ['uploading', 'waiting'].includes(job.state)
+  const busy = ['uploading', 'waiting', 'processing'].includes(job.state)
   const error = job.state === 'error'
   return (
     <div className={`mb-1.5 rounded-xl px-2.5 py-2 text-xs ${error ? 'bg-rose-500/10 text-rose-200' : 'bg-[#272727] text-[#D4D4D4]'}`}>
@@ -24,6 +25,12 @@ export function UploadItem({ job, queue }) {
           </button>
         )}
       </div>
+      {busy && job.total > 1 && (
+        <div className="mt-1.5 text-xs text-[#B4B4B4]">
+          <progress aria-label="向量化进度" value={job.completed} max={job.total} className="block h-1 w-full accent-white" />
+          <span className="mt-1 block tabular-nums">{job.completed} / {job.total} 个片段</span>
+        </div>
+      )}
       {busy && <button type="button" className="mt-1 underline underline-offset-2" onClick={() => queue.pause(job.id)}>停止等待</button>}
       {error && job.canRetry && (
         <button type="button" className="mt-1 underline underline-offset-2" onClick={() => queue.retry(job.id)}>

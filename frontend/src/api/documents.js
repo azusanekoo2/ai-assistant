@@ -1,16 +1,62 @@
-import { authFetch, authJson } from './http.js'
+import { authFetch, authJson, identitySignal } from './http.js'
 
-export async function fetchDocuments(signal) {
-  const data = await authJson('/api/documents', '获取知识库列表失败', { signal })
-  return data.documents || []
+const PREFLIGHT_BYTES = 256 * 1024
+
+export async function fetchLibrary(signal) {
+  const data = await authJson('/api/documents', '获取知识库列表失败', { signal, cache: 'no-store' })
+  return { documents: data.documents || [], pendingUploads: data.pending_uploads || [] }
 }
 
-export function uploadDocument(file, signal) {
+async function preflight(file, signal) {
+  if (!globalThis.crypto?.subtle) return null
+  const bytes = await file.arrayBuffer()
+  signal.throwIfAborted()
+  let digest
+  try {
+    digest = await crypto.subtle.digest('SHA-256', bytes)
+  } catch {
+    // 部分浏览器仅暴露接口而不支持摘要算法，仍使用服务端切片校验。
+    return null
+  }
+  const sha256 = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
+  signal.throwIfAborted()
+  try {
+    const response = await authFetch('/api/documents/preflight', '核对文档失败', {
+      method: 'POST', signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: /\.pdf$/i.test(file.name) ? 'pdf' : 'text', size: file.size, sha256 }),
+    })
+    const result = await response.json()
+    if (result.status === 'completed') return result.document
+    if (result.status === 'pending') {
+      return { ...result, reused: true, retryAfter: response.headers.get('Retry-After') }
+    }
+  } catch (err) {
+    if (err.status !== 404 && err.status !== 405) throw err
+  }
+  return null
+}
+
+export async function uploadDocument(file, signal) {
+  // 小文件省去一次往返。无 Web Crypto 或服务端未升级时依然可正常上传。
+  signal = identitySignal(signal)
+  signal.throwIfAborted()
+  const large = file.size >= PREFLIGHT_BYTES
+  if (large) {
+    const hit = await preflight(file, signal)
+    signal.throwIfAborted()
+    if (hit) return hit
+  }
   const body = new FormData()
   body.append('file', file)
-  return authJson('/api/documents', '上传失败', {
-    method: 'POST', body, signal: AbortSignal.any([signal, AbortSignal.timeout(600_000)]),
+  const response = await authFetch('/api/documents', '上传失败', {
+    method: 'POST', body, headers: large ? { Prefer: 'respond-async' } : {},
+    signal: AbortSignal.any([signal, AbortSignal.timeout(600_000)]),
   })
+  const data = await response.json()
+  signal.throwIfAborted()
+  if (response.status === 202) return { ...data, reused: false, retryAfter: response.headers.get('Retry-After') }
+  return data
 }
 
 export function deleteDocument(id) {

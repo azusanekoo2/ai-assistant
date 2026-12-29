@@ -8,7 +8,10 @@
 """
 
 import asyncio
+from functools import partial
+import hashlib
 import io
+import logging
 import os
 import re
 from pathlib import Path
@@ -163,7 +166,7 @@ def split_text(
 # ==================== 第 3 步：调用 Embedding API 向量化 ====================
 
 
-async def embed_texts(texts: list[str]) -> tuple[list[np.ndarray], str]:
+async def embed_texts(texts: list[str], *, on_batch=None) -> tuple[list[np.ndarray], str]:
     """逐批检查模型响应并压缩为 float32，避免长期持有大量 Python 浮点对象。"""
     api_key, base_url, model = get_embedding_config()
     if not is_embedding_configured():
@@ -185,6 +188,8 @@ async def embed_texts(texts: list[str]) -> tuple[list[np.ndarray], str]:
                 ordered.sort(key=lambda item: item.index)
             for item in ordered:
                 vectors.append(checked_vector(item.embedding, vectors[0].size if vectors else None))
+            if on_batch:
+                await on_batch(len(vectors))
     return vectors, model
 
 
@@ -202,7 +207,12 @@ WAIT_SECONDS = 15
 def _prepare_upload(user_id, filename, raw_bytes):
     chunks = split_text(extract_text(filename, raw_bytes))
     _, endpoint, model = get_embedding_config()
-    return chunks, upload_index.Upload.prepare(user_id, chunks, endpoint, model)
+    kind = "pdf" if Path(filename).suffix.lower() == ".pdf" else "text"
+    key = upload_index.source_key(user_id, endpoint, model, kind, len(raw_bytes),
+                                  hashlib.sha256(raw_bytes).hexdigest())
+    return chunks, upload_index.Upload.prepare(
+        user_id, chunks, endpoint, model, filename=filename, source=key,
+    )
 
 
 def _transaction(db_path, operation):
@@ -221,7 +231,12 @@ async def _claim_upload(upload, db_path):
 
 
 async def _embed_with_renewal(chunks, upload, db_path):
-    task = asyncio.create_task(embed_texts(chunks))
+    async def progress(completed):
+        if not await asyncio.to_thread(_transaction, db_path, partial(upload.progress, completed=completed)):
+            raise UploadBusy("任务已被接管，请稍后刷新文档列表")
+
+    options = {"on_batch": progress} if len(chunks) > EMBED_BATCH_SIZE else {}
+    task = asyncio.create_task(embed_texts(chunks, **options))
     try:
         while True:
             done, _ = await asyncio.wait({task}, timeout=upload_index.LEASE_SECONDS / 3)
@@ -235,11 +250,36 @@ async def _embed_with_renewal(chunks, upload, db_path):
             await asyncio.gather(task, return_exceptions=True)
 
 
+async def _finish_upload(upload, chunks, filename, size, db_path):
+    embeddings, model = await _embed_with_renewal(chunks, upload, db_path)
+    doc = await asyncio.to_thread(
+        db.create_document_with_chunks,
+        user_id=upload.user_id, filename=filename, file_size=size,
+        embedding_model=model, chunks=chunks, embeddings=embeddings,
+        db_path=db_path, upload=upload,
+    )
+    return {**doc, "reused": False}
+
+
+async def _background_upload(upload, chunks, filename, size, db_path):
+    """只携带已解析切片，响应发送完即可关闭原始上传文件。"""
+    try:
+        await _finish_upload(upload, chunks, filename, size, db_path)
+    except (Exception, asyncio.CancelledError) as exc:
+        await asyncio.to_thread(_transaction, db_path, upload.release)
+        if isinstance(exc, asyncio.CancelledError):
+            raise
+        # 外部错误可能包含文件原文或凭证，只记错误类型。
+        logging.getLogger(__name__).warning("后台文档处理失败 (%s)", type(exc).__name__)
+
+
 async def ingest_document(
     user_id: str,
     filename: str,
     raw_bytes: bytes,
     db_path: Path | None = None,
+    *,
+    enqueue=None,
 ) -> dict:
     """同一账户内按实际切片和模型配置去重，保留首份文档名及引用。"""
     chunks, upload = await asyncio.to_thread(_prepare_upload, user_id, filename, raw_bytes)
@@ -259,14 +299,13 @@ async def ingest_document(
                 await asyncio.sleep(min(delay, max(0, deadline - loop.time())))
                 delay = min(delay * 2, 1.0)
 
-        embeddings, model = await _embed_with_renewal(chunks, upload, db_path)
-        doc = await asyncio.to_thread(
-            db.create_document_with_chunks,
-            user_id=user_id, filename=filename, file_size=len(raw_bytes),
-            embedding_model=model, chunks=chunks, embeddings=embeddings,
-            db_path=db_path, upload=upload,
-        )
-        return {**doc, "reused": False}
+        if enqueue is not None:
+            if not is_embedding_configured():
+                raise RuntimeError("尚未配置有效的 EMBEDDING_API_KEY，请先配置向量模型密钥。")
+            enqueue(_background_upload, upload, chunks, filename, len(raw_bytes), db_path)
+            return {"status": "pending", "upload_id": upload.upload_id,
+                    "total_chunks": len(chunks), "processed_chunks": 0}
+        return await _finish_upload(upload, chunks, filename, len(raw_bytes), db_path)
     except UploadBusy:
         raise
     except (Exception, asyncio.CancelledError):

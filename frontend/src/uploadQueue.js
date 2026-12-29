@@ -17,8 +17,8 @@ export function createUploadQueue(
 ) {
   let jobs = []
   let sequence = 0
-  const notify = () => onJobs(jobs.map(({ id, name, state, message, uploadId, file, docId }) => ({
-    id, name, state, message, docId, canRetry: Boolean(file), resumable: Boolean(uploadId),
+  const notify = () => onJobs(jobs.map(({ id, name, state, message, uploadId, file, docId, completed, total }) => ({
+    id, name, state, message, docId, completed, total, canRetry: Boolean(file || uploadId), resumable: Boolean(uploadId),
   })))
 
   function pump() {
@@ -29,7 +29,7 @@ export function createUploadQueue(
       slots--
       const controller = new AbortController()
       job.controller = controller
-      job.state = job.uploadId ? 'waiting' : 'uploading'
+      job.state = job.uploadId ? (job.duplicate ? 'waiting' : 'processing') : 'uploading'
       run(job, controller)
     }
     notify()
@@ -40,21 +40,37 @@ export function createUploadQueue(
     try {
       let doc
       let retryAfter = 0
+      const onProgress = (status) => {
+        if (signal.aborted) return
+        job.completed = status.processed_chunks
+        job.total = status.total_chunks
+        notify()
+      }
       if (!job.uploadId) {
+        let result
         try {
-          doc = await upload(job.file, signal)
+          result = await upload(job.file, signal)
         } catch (error) {
           if (!error.uploadId || signal.aborted) throw error
-          job.uploadId = error.uploadId
-          retryAfter = error.retryAfter
-          job.state = 'waiting'
-          notify()
+          result = { status: 'pending', upload_id: error.uploadId, retryAfter: error.retryAfter, reused: true }
+        }
+        signal.throwIfAborted()
+        if (result.status === 'pending' && result.upload_id) {
+          job.uploadId = result.upload_id
+          job.duplicate = result.reused
+          retryAfter = result.retryAfter
+          job.state = job.duplicate ? 'waiting' : 'processing'
+          onProgress(result)
+        } else {
+          doc = result
         }
       }
       if (job.uploadId) {
-        doc = await follow({ uploadId: job.uploadId, retryAfter, signal })
+        const completed = await follow({ uploadId: job.uploadId, retryAfter, signal, onProgress })
+        doc = { ...completed, reused: job.duplicate }
       }
       signal.throwIfAborted()
+      if (!doc?.id) throw new Error('服务返回异常，请刷新文档列表')
       onDocument(doc)
       job.docId = doc.id
       job.state = doc.reused ? 'reused' : 'done'
@@ -93,6 +109,18 @@ export function createUploadQueue(
       }
       pump()
     },
+    restore(pending = []) {
+      // 只恢复任务号，不从本地存储读取文件。不要为当前仍在 POST 的同名任务重复订阅。
+      for (const task of pending) {
+        if (!task.upload_id || jobs.some((j) => j.uploadId === task.upload_id ||
+            (j.name === task.filename && j.state === 'uploading'))) continue
+        jobs.push({
+          id: ++sequence, name: task.filename, uploadId: task.upload_id, state: 'queued',
+          duplicate: false, total: task.total_chunks, completed: task.processed_chunks,
+        })
+      }
+      if (pending.length) pump()
+    },
     pause(id) {
       const job = jobs.find((item) => item.id === id)
       if (!job?.controller) return
@@ -103,7 +131,7 @@ export function createUploadQueue(
     },
     retry(id) {
       const job = jobs.find((item) => item.id === id)
-      if (job?.state !== 'error' || !job.file) return
+      if (job?.state !== 'error' || (!job.file && !job.uploadId)) return
       job.state = 'queued'
       job.message = ''
       pump()

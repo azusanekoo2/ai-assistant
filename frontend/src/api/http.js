@@ -63,6 +63,13 @@ async function request(path, fallback, options, session) {
   throw new ApiError(message, response.status, data, response.headers.get('Retry-After'))
 }
 
+// 多阶段操作在首次异步处理之前绑定本次登录，防止后续请求借用新凭证。
+export function identitySignal(signal) {
+  if (!identity?.token) throw new DOMException('请先登录', 'AbortError')
+  const session = identity.controller.signal
+  return signal ? AbortSignal.any([session, signal]) : session
+}
+
 export function authFetch(path, fallback, options = {}) {
   if (!identity?.token) throw new DOMException('请先登录', 'AbortError')
   return request(path, fallback, options, identity)

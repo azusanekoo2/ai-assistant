@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { deleteDocument, fetchDocuments, renameDocument } from './api/documents'
+import { deleteDocument, fetchLibrary, renameDocument } from './api/documents'
 import { createUploadQueue } from './uploadQueue'
 
 function lastScope(messages) {
   return messages.findLast((msg) => msg.role === 'user')?.document_scope || []
 }
 
-export default function useDocuments({ documents: initialDocuments, messages, identity }) {
+export default function useDocuments({ documents: initialDocuments, pendingUploads, messages, identity }) {
   const [documents, setDocuments] = useState(initialDocuments)
   const [jobs, setJobs] = useState([])
   const [error, setError] = useState('')
@@ -33,11 +33,12 @@ export default function useDocuments({ documents: initialDocuments, messages, id
       refreshController.current?.abort()
     }
     identity.addEventListener('abort', clear, { once: true })
+    if (!identity.aborted) queue.restore(pendingUploads)
     return () => {
       identity.removeEventListener('abort', clear)
       clear()
     }
-  }, [queue, identity])
+  }, [queue, identity, pendingUploads])
 
   const refresh = async () => {
     refreshController.current?.abort()
@@ -47,8 +48,11 @@ export default function useDocuments({ documents: initialDocuments, messages, id
     setRefreshing(true)
     setError('')
     try {
-      const list = await fetchDocuments(controller.signal)
-      if (!controller.signal.aborted && revision.current === start) setDocuments(list)
+      const next = await fetchLibrary(controller.signal)
+      if (!controller.signal.aborted && !identity.aborted && revision.current === start) {
+        setDocuments(next.documents)
+        queue.restore(next.pendingUploads)
+      }
     } catch (err) {
       if (err.name !== 'AbortError') setError('刷新失败，请检查网络')
     } finally {

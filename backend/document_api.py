@@ -1,6 +1,8 @@
 """个人资料库 HTTP 接口。每条路由只从登录凭证取得 user_id。"""
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from typing import Literal
+
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Query, UploadFile
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -15,22 +17,50 @@ router = APIRouter(tags=["文档资料"])
 
 @router.get("/api/documents", summary="获取当前用户的知识库文档列表")
 def list_documents(current_user: dict = Depends(auth.get_current_user)):
-    return {"documents": db.list_documents(user_id=current_user["id"])}
+    # 先取未完成列表，再读文档。临界点完成的任务最多暂时同时出现在两者，不会被漏掉。
+    with db.get_conn() as conn:
+        pending = upload_index.list_pending(conn, current_user["id"])
+    return JSONResponse(
+        {"documents": db.list_documents(current_user["id"]), "pending_uploads": pending},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+class FileDigest(BaseModel):
+    kind: Literal["text", "pdf"]
+    size: int = Field(ge=1, le=rag.MAX_FILE_SIZE)
+    sha256: str = Field(pattern="^[a-f0-9]{64}$")
+
+
+@router.post("/api/documents/preflight", summary="仅在本人已校验文件中查找相同字节")
+def lookup_document(req: FileDigest, current_user: dict = Depends(auth.get_current_user)):
+    user_id = current_user["id"]
+    _, endpoint, model = rag.get_embedding_config()
+    key = upload_index.source_key(user_id, endpoint, model, req.kind, req.size, req.sha256)
+    with db.get_conn() as conn:
+        result = upload_index.lookup_source(conn, user_id, key)
+    return JSONResponse(result, headers=_upload_headers(pending=result["status"] == "pending"))
 
 
 @router.post("/api/documents", summary="上传文档并执行切块与向量化入库")
 async def upload_document(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
+    prefer: str = Header(default=""),
     current_user: dict = Depends(auth.get_current_user),
 ):
     filename = file.filename or "untitled.txt"
     raw_bytes = await file.read(rag.MAX_FILE_SIZE + 1)
     try:
-        return await rag.ingest_document(
+        result = await rag.ingest_document(
             user_id=current_user["id"],
             filename=filename,
             raw_bytes=raw_bytes,
+            enqueue=background_tasks.add_task if prefer.strip().lower() == "respond-async" else None,
         )
+        if result.get("status") == "pending":
+            return JSONResponse(result, status_code=202, headers=_upload_headers(pending=True))
+        return result
     except rag.UploadBusy as exc:
         payload = {"detail": str(exc)}
         if exc.upload_id:
