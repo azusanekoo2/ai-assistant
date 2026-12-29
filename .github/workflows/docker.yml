@@ -9,7 +9,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
   test:
@@ -17,6 +16,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python 3.13
         uses: actions/setup-python@v5
@@ -49,16 +50,46 @@ jobs:
           python -m playwright install --with-deps chromium
           python tests/browser/run.py --full-wait
 
+      - name: Verify pull request image offline
+        if: github.event_name == 'pull_request'
+        run: |
+          docker build -t ai-assistant:local-verification \
+            --build-arg NPM_REGISTRY=https://registry.npmjs.org \
+            --build-arg PIP_INDEX_URL=https://pypi.org/simple .
+          bash scripts/smoke_container.sh
+
   docker:
     needs: test
     if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
+
+      - name: Build local verification image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          load: true
+          platforms: linux/amd64
+          build-args: |
+            NPM_REGISTRY=https://registry.npmjs.org
+            PIP_INDEX_URL=https://pypi.org/simple
+          tags: ai-assistant:local-verification
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Verify offline image and restart
+        run: bash scripts/smoke_container.sh
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
@@ -67,18 +98,11 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push image to GHCR
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: ./Dockerfile
-          push: true
-          platforms: linux/amd64
-          build-args: |
-            NPM_REGISTRY=https://registry.npmjs.org
-            PIP_INDEX_URL=https://pypi.org/simple
-          tags: |
-            ghcr.io/${{ github.repository }}:latest
-            ghcr.io/${{ github.repository }}:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - name: Publish the verified image to GHCR
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}
+        run: |
+          docker tag ai-assistant:local-verification "$IMAGE:$GITHUB_SHA"
+          docker tag ai-assistant:local-verification "$IMAGE:latest"
+          docker push "$IMAGE:$GITHUB_SHA"
+          docker push "$IMAGE:latest"

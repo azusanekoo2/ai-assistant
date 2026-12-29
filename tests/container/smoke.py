@@ -1,4 +1,4 @@
-"""仅在隔离的本地验证容器内执行。标准库模拟兼容向量服务，真实调用 SDK。"""
+"""仅在隔离的本地验证容器内执行。标准库模拟兼容对话与向量服务，真实调用 SDK。"""
 
 import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,8 +20,8 @@ BASE = "http://127.0.0.1:8000"
 STATE = Path("/app/data/smoke-state.json")
 
 
-def api(path, data=None, *, token=None, method=None, expected=200, upload=False):
-    headers = {}
+def api(path, data=None, *, token=None, method=None, expected=200, upload=False, background=False):
+    headers = {"Prefer": "respond-async"} if background else {}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     if data is not None and not upload:
@@ -36,6 +36,10 @@ def api(path, data=None, *, token=None, method=None, expected=200, upload=False)
         with urlopen(request, timeout=20) as response:
             assert response.status == expected, (path, response.status)
             body = response.read()
+            if path == "/api/chat":
+                frames = [line[6:] for line in body.splitlines() if line.startswith(b"data: ")]
+                assert frames[-1] == b"[DONE]"
+                return [json.loads(data) for data in frames[:-1]]
             return json.loads(body) if path.startswith("/api/") else body
     except HTTPError as exc:
         assert exc.code == expected, (path, exc.code, exc.read(160))
@@ -44,13 +48,17 @@ def api(path, data=None, *, token=None, method=None, expected=200, upload=False)
 
 class EmbeddingServer(BaseHTTPRequestHandler):
     calls = 0
+    chats = 0
 
     def log_message(self, *args):
         pass
 
     def do_POST(self):
-        assert self.path == "/v1/embeddings"
         payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/v1/chat/completions":
+            self.chat(payload)
+            return
+        assert self.path == "/v1/embeddings"
         EmbeddingServer.calls += 1
         vector = [0.25, 1.0]
         if payload.get("encoding_format") == "base64":
@@ -66,6 +74,73 @@ class EmbeddingServer(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def chat(self, payload):
+        EmbeddingServer.chats += 1
+        assert payload["stream"]
+        tools = {entry["function"]["name"] for entry in payload["tools"]}
+        assert tools == {"list_documents", "search_documents"}
+        if payload["messages"][-1]["role"] == "tool":
+            text = payload["messages"][-1]["content"]
+            assert "evidence" in text and "unrelated" not in text
+            delta, finish = {"content": "找到模拟依据。"}, "stop"
+        else:
+            delta = {"tool_calls": [{
+                "index": 0, "id": "call_1", "type": "function",
+                "function": {"name": "search_documents", "arguments": '{"query":"evidence"}'},
+            }]}
+            finish = "tool_calls"
+        common = {"id": "local", "object": "chat.completion.chunk", "model": "offline", "created": 1}
+        events = [
+            {**common, "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]},
+            {**common, "choices": [], "usage": {"prompt_tokens": 15, "completion_tokens": 3, "total_tokens": 18}},
+        ]
+        body = ("".join("data: " + json.dumps(e) + "\n\n" for e in events) + "data: [DONE]\n\n").encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def check_upgrade(user, other):
+    payload = b"unrelated " * 1600
+    doc = api("/api/documents/keyword", payload, token=user, upload=True)
+    assert doc["index_mode"] == "keyword" and EmbeddingServer.calls == 1
+    path = "/api/documents/" + doc["id"]
+    plan = api(path + "/chunks", token=user)["semantic_upgrade"]
+    assert plan["batches"] == 2
+    confirm = {"confirmed": True, "plan_id": plan["plan_id"]}
+    api(path + "/semantic", confirm, token=other, expected=404)
+    api(path + "/semantic", dict(confirm, confirmed=False), token=user, expected=400)
+    receipt = api(path + "/semantic", confirm, token=user, background=True, expected=202)
+    status = "/api/documents/uploads/" + receipt["upload_id"]
+    api(status, token=other, expected=404)
+    for _ in range(100):
+        result = api(status, token=user)
+        if result["status"] == "completed":
+            break
+        time.sleep(.05)
+    assert result["document"]["id"] == doc["id"]
+    assert result["document"]["index_mode"] == "hybrid" and EmbeddingServer.calls == 3
+    assert api("/api/documents", payload, token=user, upload=True)["reused"]
+    assert EmbeddingServer.calls == 3
+    return doc["id"]
+
+
+def check_chat(user, other, doc_id):
+    req = {"message": "核对依据", "document_ids": [doc_id]}
+    api("/api/chat", req, token=other, expected=404)
+    assert EmbeddingServer.chats == 0
+    events = api("/api/chat", req, token=user)
+    assert not any("error" in event for event in events)
+    assert EmbeddingServer.chats == 2 and EmbeddingServer.calls == 4
+    assert "".join(event.get("content", "") for event in events) == "找到模拟依据。"
+    assert events[-1]["turn_usage"]["total_tokens"] == 36
+    assert [hit["doc_id"] for e in events for hit in e.get("sources", [])] == [doc_id]
+    session_id = events[0]["session"]["id"]
+    api("/api/sessions/" + session_id + "/messages", token=other, expected=404)
+    return session_id
 
 
 def verify():
@@ -94,17 +169,35 @@ def verify():
         api(chunks, token=other, expected=404)
         api("/api/documents/" + doc["id"], token=other, method="DELETE", expected=404)
         assert api("/api/documents/search?q=evidence", token=other)["documents"] == []
-        STATE.write_text(json.dumps({**state, "id": doc["id"]}))
-        print("PASS image startup, static assets, MCP, JWT, SDK embeddings, reuse and ownership")
+        upgraded = check_upgrade(user, other)
+        session = check_chat(user, other, doc["id"])
+        separate = api("/api/documents", b"evidence", token=other, upload=True)
+        assert not separate["reused"] and separate["id"] != doc["id"] and EmbeddingServer.calls == 5
+        assert api("/api/documents", b"evidence", token=other, upload=True)["id"] == separate["id"]
+        assert EmbeddingServer.calls == 5
+        api("/api/documents/" + separate["id"], token=user, expected=404, method="DELETE")
+        api("/api/documents/" + separate["id"], token=other, method="DELETE")
+        assert api("/api/documents", token=other)["documents"] == []
+        assert api(chunks, token=user)["chunks"][0]["content"] == "evidence"
+        STATE.write_text(json.dumps({**state, "id": doc["id"], "upgraded": upgraded, "session": session}))
+        print("PASS image, static assets, MCP, JWT, real SDK embeddings, async upgrade, scoped SSE, ownership")
     else:
         state = json.loads(STATE.read_text())
         doc_id = state.pop("id")
+        upgraded = state.pop("upgraded")
+        session = state.pop("session")
         user = api("/api/auth/login", state)["token"]
         docs = api("/api/documents", token=user)["documents"]
-        assert len(docs) == 1 and docs[0]["id"] == doc_id
+        assert {d["id"] for d in docs} == {doc_id, upgraded}
+        assert all(d["index_mode"] == "hybrid" for d in docs)
+        messages = api(f"/api/sessions/{session}/messages?limit=30", token=user)["messages"]
+        assert len(messages) == 2 and messages[0]["document_scope"][0]["id"] == doc_id
+        assert messages[1]["sources"][0]["doc_id"] == doc_id
+        assert messages[1]["trace"]["parent_message_id"] == messages[0]["id"]
         copy = api("/api/documents", b"evidence", token=user, upload=True)
         assert copy["reused"] and copy["id"] == doc_id and EmbeddingServer.calls == 0
-        print("PASS restart with persistent SQLite and zero additional embedding requests")
+        assert EmbeddingServer.chats == 0
+        print("PASS persistent documents, citation and trace after restart, zero new model requests")
 
 
 with ThreadingHTTPServer(("127.0.0.1", 9193), EmbeddingServer) as server:
