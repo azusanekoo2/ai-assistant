@@ -106,3 +106,9 @@ export function renameDocument(id, filename) {
 export function fetchDuplicateGroups(signal) {
   return authJson('/api/documents/duplicates', '检查重复资料失败', { signal, cache: 'no-store' })
 }
+
+export function fetchReferences(id, signal, offset = 0, limit = 5) {
+  const params = new URLSearchParams({ limit, offset })
+  return authJson(`/api/documents/${encodeURIComponent(id)}/references?${params}`, '核对引用记录失败',
+    { signal, cache: 'no-store' })
+}

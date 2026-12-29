@@ -25,6 +25,12 @@ def verify_duplicates(tab, embed, capture):
     seed("设备核对修订.md", [text[0], "配件只需一人核对。", text[2]])
     seed("排班表.txt", ["周五晚班请提前到场。"])
     seed("排班表备份.md", ["周五晚班请提前到场。"])
+    related = db.create_session(uid)["id"]
+    db.add_message(related, "user", "核对设备登记", user_id=uid,
+                   document_scope=[{"id": duplicate, "filename": "离线副本.txt"}])
+    db.add_message(related, "assistant", "参照设备登记要求", user_id=uid,
+                   sources=[{"type": "doc", "doc_id": duplicate, "filename": "离线副本.txt",
+                             "chunk_index": i, "content": text[i - 1]} for i in (1, 2)])
     total = len(db.list_documents(uid))
     calls = sum(embed.calls.values())
     requests = []
@@ -61,7 +67,12 @@ def verify_duplicates(tab, embed, capture):
     assert requests == ["GET", "GET"]
 
     dialog.get_by_title("删除这份文档").click()
-    tab.get_by_role("dialog", name="删除文档？").get_by_role("button", name="取消").click()
+    confirm = tab.get_by_role("dialog", name="删除文档？")
+    expect(confirm).to_contain_text("1 个会话使用过这份资料")
+    expect(confirm).to_contain_text("已选用 1 次 · 1 条回答引用")
+    expect(confirm).to_contain_text("核对设备登记")
+    capture(tab, "remove-references")
+    confirm.get_by_role("button", name="取消").click()
     expect(dialog.get_by_text("重复资料 · 2 组")).to_be_visible()
     assert len(db.list_documents(uid)) == total
     dialog.get_by_title("删除这份文档").click()
@@ -69,6 +80,7 @@ def verify_duplicates(tab, embed, capture):
     expect(dialog.get_by_text("重复资料 · 1 组")).to_be_visible()
     ids = {d["id"] for d in db.list_documents(uid)}
     assert original in ids and duplicate not in ids and len(ids) == total - 1
+    assert db.get_messages(related, user_id=uid)[-1]["sources"][0]["doc_id"] == duplicate
     expect(dialog.get_by_role("checkbox", name="选择 设备核对.md")).to_have_count(0)
     assert requests == ["GET"] * 3
     tab.set_viewport_size({"width": 320, "height": 568})

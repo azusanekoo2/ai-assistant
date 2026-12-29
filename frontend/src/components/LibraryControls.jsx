@@ -1,3 +1,4 @@
+import useReferences from '../useReferences'
 import { useEffect, useRef, useState } from 'react'
 import { Loader2, Search, Upload, X } from 'lucide-react'
 
@@ -47,18 +48,37 @@ export function Modal({ children, className, titleId, onClose }) {
 export function RemoveDialog({ library }) {
   const [busy, setBusy] = useState(false)
   const doc = library.removing
+  const { result, loading, error, reload } = useReferences(doc.id, 0, 3)
   const close = () => { if (!busy) library.confirmRemoval(null) }
   return (
     <Modal className="w-[384px] max-w-[92vw] rounded-2xl" titleId="remove-document" onClose={close}>
       <div className="max-h-[85dvh] space-y-4 overflow-y-auto p-6">
         <h2 id="remove-document" className="text-[22px] font-semibold">删除文档？</h2>
         <p className="break-all text-sm leading-relaxed text-[#D4D4D4]">
-          将删除「{doc.filename}」及其全部索引。历史对话中引用的片段会保留。
+          将删除「{doc.filename}」及其全部索引。历史对话中的引用片段会保留，原文链接会失效。
         </p>
+        <div aria-live="polite" className="rounded-xl bg-[#2C2C2C] px-3.5 py-3 text-xs leading-relaxed text-[#B4B4B4]">
+          {loading && '正在核对历史会话…'}
+          {error && (
+            <span className="text-amber-200">
+              无法核对使用记录。<button type="button" className="underline" onClick={reload} disabled={busy}>重新检查</button>
+            </span>
+          )}
+          {result && (result.total ? (
+            <>
+              <div className="font-medium text-[#ECECEC]">{result.total} 个会话使用过这份资料</div>
+              <div>已选用 {result.questions} 次 · {result.answers} 条回答引用</div>
+              <ul className="mt-2 space-y-1 border-t border-white/10 pt-2">
+                {result.sessions.map((s) => <li key={s.id} className="truncate" title={s.title}>{s.title}</li>)}
+              </ul>
+              {result.has_more && <div className="mt-1">另有 {result.total - result.sessions.length} 个会话</div>}
+            </>
+          ) : '已保存的会话中未发现选用或引用记录')}
+        </div>
         {library.error && <p role="alert" className="text-sm text-rose-300">{library.error}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" disabled={busy} onClick={close} className="rounded-full px-4 py-2 text-sm hover:bg-[#383838]">取消</button>
-          <button type="button" disabled={busy} className="inline-flex items-center gap-1 rounded-full bg-red-600 px-4 py-2 text-sm text-white hover:bg-red-500" onClick={async () => {
+          <button type="button" disabled={busy || loading} className="inline-flex items-center gap-1 rounded-full bg-red-600 disabled:cursor-not-allowed disabled:opacity-50 px-4 py-2 text-sm text-white hover:bg-red-500" onClick={async () => {
             setBusy(true)
             await library.remove(doc.id)
             setBusy(false)
