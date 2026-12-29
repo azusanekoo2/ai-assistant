@@ -6,19 +6,21 @@ import os
 import sqlite3
 from pathlib import Path
 
+import anyio
 import uvicorn
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from openai import AsyncOpenAI
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 import agent
 from approval import approval_manager
 import auth
 import chat_stream
+from chat_transport import ChatResponse, close_safely
 import db
 from mcp_bridge import mcp_manager
 import rag
@@ -89,7 +91,7 @@ class ChatRequest(BaseModel):
 
 
 class ApprovalDecisionRequest(BaseModel):
-    approved: bool
+    approved: StrictBool
     reason: str = Field(default="", max_length=200)
 
 
@@ -274,6 +276,23 @@ async def chat_stream_endpoint(
     if not user_message:
         raise HTTPException(status_code=400, detail="消息内容不能为空白字符")
 
+    session, document_ids, scope = await anyio.to_thread.run_sync(_validate_turn, req, user_id)
+    client, default_model = get_deepseek_client()
+    try:
+        model, mode = chat_stream.resolve_chat_model(req.mode, default_model)
+        context = await anyio.to_thread.run_sync(
+            _save_turn, session, user_id, user_message, document_ids, scope,
+        )
+        events = chat_stream.generate_chat_sse(
+            client=client, model=model, mode=mode, user_id=user_id, document_ids=document_ids, **context,
+        )
+        return ChatResponse(events, client)
+    except BaseException:
+        await close_safely(client)
+        raise
+
+
+def _validate_turn(req, user_id):
     document_ids = list(dict.fromkeys(req.document_ids)) if req.document_ids is not None else None
     scope = []
     if document_ids is not None:
@@ -288,9 +307,10 @@ async def chat_stream_endpoint(
         session = db.get_session(session_id=req.session_id, user_id=user_id)
         if not session:
             raise HTTPException(status_code=404, detail="指定的会话不存在")
-    client, default_model = get_deepseek_client()
-    model, mode = chat_stream.resolve_chat_model(req.mode, default_model)
+    return session, document_ids, scope
 
+
+def _save_turn(session, user_id, user_message, document_ids, scope):
     if not session:
         session = db.create_session(user_id=user_id)
     session_id = session["id"]
@@ -298,7 +318,9 @@ async def chat_stream_endpoint(
     updated_session = db.get_session(session_id=session_id, user_id=user_id)
     if not saved or not updated_session:
         raise HTTPException(status_code=404, detail="指定的会话不存在")
-    history = db.get_messages(session_id, limit=MAX_HISTORY_MESSAGES, user_id=user_id)
+    history = db.get_messages(session_id, limit=MAX_HISTORY_MESSAGES, user_id=user_id, before_id=saved["id"] + 1)
+    # 断开的半条回复仅供用户查看，后续对话不能把它当作完整答案。
+    history = [msg for msg in history if (msg.get("trace") or {}).get("finish_status") not in ("failed", "stopped")]
 
     if document_ids is not None:
         active_tools = RAG_TOOLS
@@ -315,21 +337,11 @@ async def chat_stream_endpoint(
         {"role": msg["role"], "content": msg["content"]} for msg in history
     ]
 
-    return StreamingResponse(
-        chat_stream.generate_chat_sse(
-            client=client,
-            model=model,
-            mode=mode,
-            user_id=user_id,
-            session_id=session_id,
-            updated_session=updated_session,
-            llm_messages=llm_messages,
-            active_tools=active_tools,
-            document_ids=document_ids,
-        ),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
-    )
+    return {
+        "session_id": session_id, "updated_session": updated_session,
+        "llm_messages": llm_messages, "active_tools": active_tools,
+        "parent_message_id": saved["id"],
+    }
 
 
 # ==================== Docker 单容器静态前端托管 ====================

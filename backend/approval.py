@@ -17,7 +17,7 @@ class PendingApproval:
     tool_name: str
     args_preview: str
     timeout_sec: float
-    created_at: float = field(default_factory=time.time)
+    created_at: float = field(default_factory=time.monotonic)
     event: asyncio.Event = field(default_factory=asyncio.Event)
     approved: bool = False
     resolved: bool = False
@@ -40,7 +40,7 @@ class ApprovalManager:
         timeout_sec: float | None = None,
     ) -> tuple[PendingApproval, dict]:
         """登记待审批请求并返回 (PendingApproval, 推送给前端的 SSE 负载)。"""
-        aid = uuid.uuid4().hex[:12]
+        aid = uuid.uuid4().hex
         ttl = self.default_timeout_sec if timeout_sec is None else float(timeout_sec)
         item = PendingApproval(
             approval_id=aid,
@@ -53,15 +53,18 @@ class ApprovalManager:
         payload = {
             "approval_id": aid,
             "tool_name": tool_name,
-            "args_preview": item.args_preview,
-            "timeout_sec": int(ttl),
+            # 页面展示完整待执行参数，内存登记只保留短预览。
+            "args_preview": args_preview,
+            "timeout_sec": ttl,
         }
         return item, payload
 
     async def wait_for_decision(self, item: PendingApproval) -> tuple[bool, str]:
         """挂起等待用户决策；超时或取消一律返回拒绝（Fail-Closed）。"""
         try:
-            await asyncio.wait_for(item.event.wait(), timeout=item.timeout_sec)
+            remaining = item.created_at + item.timeout_sec - time.monotonic()
+            if not item.resolved:
+                await asyncio.wait_for(item.event.wait(), timeout=max(0, remaining))
             if item.approved:
                 return True, "用户已批准执行"
             return False, item.reason or "用户拒绝了该工具调用"
@@ -86,6 +89,8 @@ class ApprovalManager:
             raise PermissionError("无权审批其他用户的工具调用请求")
         if item.resolved:
             raise KeyError("该审批请求已处理")
+        if time.monotonic() >= item.created_at + item.timeout_sec:
+            raise KeyError("审批请求不存在或已过期")
 
         item.approved = bool(approved)
         item.reason = reason.strip()
@@ -99,7 +104,12 @@ class ApprovalManager:
 
     def cancel(self, approval_id: str) -> None:
         """客户端断开连接时清理挂起项，避免内存泄漏。"""
-        self._pending.pop(approval_id, None)
+        item = self._pending.pop(approval_id, None)
+        if item is not None:
+            item.resolved = True
+            item.approved = False
+            item.reason = "审批已取消"
+            item.event.set()
 
 
 # 全局单例，供 FastAPI 路由与 chat_stream 共用

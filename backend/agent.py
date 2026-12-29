@@ -43,11 +43,17 @@ def scoped_history(history: list[dict], document_ids: list[str]) -> list[dict]:
     """只向限定模式传递相同资料范围的历史问答，忽略截断后缺少提问的旧回复。"""
     selected = set(document_ids)
     matching = False
+    accepted = set()
     output = []
     for msg in history:
         if msg["role"] == "user":
             matching = {d["id"] for d in msg.get("document_scope", [])} == selected
-        if matching:
+            if matching and msg.get("id") is not None:
+                accepted.add(msg["id"])
+        # 多标签页回答可能乱序到达。新回复按实际提问匹配，只有旧回复使用相邻关系。
+        parent = (msg.get("trace") or {}).get("parent_message_id")
+        include = parent in accepted if parent is not None else matching
+        if include:
             output.append(msg)
     return output
 

@@ -1,11 +1,15 @@
 """流式多轮对话与 Agent 执行流（集成 Trace 追踪、网页人工审批流、MCP 与 V4 双模切换）。"""
 
 import json
+import logging
 import os
 import time
 from typing import AsyncGenerator
 
+import anyio
+
 import agent
+from chat_transport import close_safely, public_error
 from approval import ApprovalManager, approval_manager
 import db
 from mcp_bridge import WebMCPManager, mcp_manager
@@ -47,6 +51,7 @@ async def generate_chat_sse(
     llm_messages: list[dict],
     active_tools: list[dict],
     document_ids: list[str] | None = None,
+    parent_message_id: int | None = None,
     approvals: ApprovalManager = approval_manager,
     mcp: WebMCPManager = mcp_manager,
 ) -> AsyncGenerator[str, None]:
@@ -56,6 +61,7 @@ async def generate_chat_sse(
     sources_map: dict[tuple, dict] = {}
     tracer = TurnTracer(model=model, mode=mode)
     saved_assistant = False
+    outcome = "stopped"
     pending_approval_id: str | None = None
 
     mcp_schemas = mcp.get_openai_schemas() if document_ids is None else []
@@ -76,23 +82,30 @@ async def generate_chat_sse(
         web_sources = [item for item in sources_map.values() if item.get("type") == "web"]
         return (doc_sources + web_sources)[:MAX_DISPLAY_SOURCES]
 
-    def persist_assistant_reply() -> None:
+    def snapshot():
+        trace = tracer.snapshot()
+        if parent_message_id is not None:
+            trace["parent_message_id"] = parent_message_id
+        if outcome != "complete":
+            trace["finish_status"] = outcome
+        return trace
+
+    async def persist_assistant_reply():
         nonlocal saved_assistant
         if saved_assistant:
             return
+        # 在写库前标记，只允许一次提交尝试，防止响应取消和 finally 重复入库。
+        saved_assistant = True
         full_reply = "".join(chunks)
-        if full_reply or tracer.prompt_tokens or tracer.completion_tokens:
-            db.add_message(
-                session_id,
-                "assistant",
-                full_reply or "（已停止生成）",
-                user_id=user_id,
+        if not full_reply and outcome == "complete" and not (tracer.prompt_tokens or tracer.completion_tokens):
+            return
+        with anyio.CancelScope(shield=True):
+            await anyio.to_thread.run_sync(lambda: db.add_message(
+                session_id, "assistant", full_reply, user_id=user_id,
                 sources=get_top_sources() if sources_map else None,
-                prompt_tokens=tracer.prompt_tokens,
-                completion_tokens=tracer.completion_tokens,
-                trace=tracer.snapshot(),
-            )
-            saved_assistant = True
+                prompt_tokens=tracer.prompt_tokens, completion_tokens=tracer.completion_tokens,
+                trace=snapshot(),
+            ))
 
     try:
         yield f"data: {json.dumps({'session': updated_session}, ensure_ascii=False)}\n\n"
@@ -148,7 +161,7 @@ async def generate_chat_sse(
                         if tc.function and tc.function.arguments:
                             entry["function"]["arguments"] += tc.function.arguments
 
-            await active_stream.close()
+            await close_safely(active_stream)
             active_stream = None
 
             llm_ms = (time.perf_counter() - t0_llm) * 1000.0
@@ -240,7 +253,8 @@ async def generate_chat_sse(
                             document_ids=document_ids,
                         )
                 except Exception as tool_exc:
-                    tool_result = f"工具执行失败：{tool_exc}"
+                    logging.getLogger(__name__).warning("工具调用失败 (%s)", type(tool_exc).__name__)
+                    tool_result = "工具执行失败，未取得可用结果。请说明限制，不要编造结果。"
                     tool_status = "error"
 
                 for hit in hits:
@@ -267,10 +281,13 @@ async def generate_chat_sse(
 
                 llm_messages.append({"role": "tool", "tool_call_id": tc["id"], "content": tool_result})
 
-        persist_assistant_reply()
-        final_trace = tracer.snapshot()
+        if not "".join(chunks).strip():
+            raise RuntimeError("empty completion")
+        outcome = "complete"
+        await persist_assistant_reply()
+        final_trace = snapshot()
         usage_payload = {
-            "usage": db.get_user_usage(user_id),
+            "usage": await anyio.to_thread.run_sync(db.get_user_usage, user_id),
             "turn_usage": {
                 "prompt_tokens": tracer.prompt_tokens,
                 "completion_tokens": tracer.completion_tokens,
@@ -284,14 +301,13 @@ async def generate_chat_sse(
         yield "data: [DONE]\n\n"
 
     except Exception as exc:
-        yield f"data: {json.dumps({'error': f'调用大模型失败: {exc}'}, ensure_ascii=False)}\n\n"
+        outcome = "failed"
+        logging.getLogger(__name__).warning("对话处理失败 (%s)", type(exc).__name__)
+        await persist_assistant_reply()
+        yield f"data: {json.dumps({'error': public_error(exc)}, ensure_ascii=False)}\n\n"
         yield "data: [DONE]\n\n"
     finally:
         if pending_approval_id is not None:
             approvals.cancel(pending_approval_id)
-        if active_stream is not None:
-            try:
-                await active_stream.close()
-            except Exception:
-                pass
-        persist_assistant_reply()
+        await close_safely(active_stream)
+        await persist_assistant_reply()

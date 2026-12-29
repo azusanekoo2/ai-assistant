@@ -226,10 +226,11 @@ def get_messages(
     db_path: Path | None = None,
     *,
     user_id: str,
+    before_id: int | None = None,
 ) -> list[dict]:
     """只读取本人会话，按时间正序返回最近 limit 条。"""
     with get_conn(db_path) as conn:
-        return _history(conn, user_id, session_id, limit=limit)
+        return _history(conn, user_id, session_id, limit=limit, before_id=before_id)
 
 
 def message_page(user_id, session_id, *, limit=None, before_id=None, db_path=None):
