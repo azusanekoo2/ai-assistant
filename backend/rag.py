@@ -24,6 +24,7 @@ from pypdf.errors import FileNotDecryptedError
 import db
 import document_store
 import retrieval
+import semantic_index
 from retrieval import RRF_K, rank_chunks_hybrid, tokenize as _tokenize_for_keyword
 import upload_index
 from vector_data import InvalidEmbedding, StagedVectors, checked_vector
@@ -299,7 +300,12 @@ async def _finish_upload(upload, chunks, filename, size, db_path):
         if upload.space is None:
             embeddings, model = None, ""
         else:
+            _, endpoint, configured = get_embedding_config()
+            if upload_index.space_id(endpoint, configured) != upload.space:
+                raise upload_index.IndexConflict("索引配置已改变，请重新确认")
             embeddings, model = await _embed_with_renewal(chunks, upload, db_path, staging)
+        if upload.upgrade_id:
+            return await _offload_atomic(semantic_index.publish, upload, chunks, embeddings, model, db_path)
         doc = await _offload_atomic(
             db.create_document_with_chunks,
             user_id=upload.user_id, filename=filename, file_size=size,
@@ -335,8 +341,24 @@ async def ingest_document(
 ) -> dict:
     """同一账户内按实际切片和模型配置去重，保留首份文档名及引用。"""
     chunks, upload = await asyncio.to_thread(_prepare_upload, user_id, filename, raw_bytes, keyword_only)
+    return await _run_upload(upload, chunks, len(raw_bytes), db_path, enqueue)
+
+
+async def upgrade_document(user_id, doc_id, plan_id, db_path=None, *, enqueue=None):
+    _, endpoint, model = get_embedding_config()
+    doc, chunks, upload = await asyncio.to_thread(
+        semantic_index.prepare, user_id, doc_id, plan_id, endpoint, model, EMBED_BATCH_SIZE, db_path,
+    )
+    if upload is None:
+        return doc
+    if not is_embedding_configured():
+        raise EmbeddingNotConfigured()
+    return await _run_upload(upload, chunks, doc["file_size"], db_path, enqueue)
+
+
+async def _run_upload(upload, chunks, size, db_path, enqueue):
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + WAIT_SECONDS
+    deadline = loop.time() + (0 if upload.upgrade_id else WAIT_SECONDS)
     delay = 0.1
     try:
         while True:
@@ -351,13 +373,13 @@ async def ingest_document(
                 await asyncio.sleep(min(delay, max(0, deadline - loop.time())))
                 delay = min(delay * 2, 1.0)
 
-        if enqueue is not None and not keyword_only:
+        if enqueue is not None and upload.space is not None:
             if not is_embedding_configured():
                 raise EmbeddingNotConfigured()
-            enqueue(_background_upload, upload, chunks, filename, len(raw_bytes), db_path)
+            enqueue(_background_upload, upload, chunks, upload.filename, size, db_path)
             return {"status": "pending", "upload_id": upload.upload_id,
                     "total_chunks": len(chunks), "processed_chunks": 0}
-        return await _finish_upload(upload, chunks, filename, len(raw_bytes), db_path)
+        return await _finish_upload(upload, chunks, upload.filename, size, db_path)
     except UploadBusy:
         raise
     except (Exception, asyncio.CancelledError):

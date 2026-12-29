@@ -4,12 +4,13 @@ from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Query, UploadFile
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 import auth
 import db
 import document_store
 import rag
+import semantic_index
 import upload_index
 
 router = APIRouter(tags=["文档资料"])
@@ -47,6 +48,10 @@ def _lookup(req, user_id, *, keyword_only):
     key = upload_index.source_key(user_id, endpoint, model, req.kind, req.size, req.sha256, keyword_only=keyword_only)
     with db.get_conn() as conn:
         result = upload_index.lookup_source(conn, user_id, key)
+        if not keyword_only and result["status"] == "missing":
+            original = upload_index.source_key(user_id, endpoint, model, req.kind, req.size, req.sha256,
+                                               keyword_only=True)
+            result = upload_index.lookup_source(conn, user_id, upload_index.upgraded_key(original, endpoint, model))
     return JSONResponse(result, headers=_upload_headers(pending=result["status"] == "pending"))
 
 
@@ -72,14 +77,38 @@ async def import_keyword(
 async def _ingest(file, user_id, *, keyword_only, enqueue=None):
     filename = file.filename or "untitled.txt"
     raw_bytes = await file.read(rag.MAX_FILE_SIZE + 1)
+    return await _respond(rag.ingest_document(
+        user_id=user_id, filename=filename, raw_bytes=raw_bytes,
+        enqueue=enqueue, keyword_only=keyword_only,
+    ))
+
+
+class UpgradeRequest(BaseModel):
+    confirmed: StrictBool
+    plan_id: str = Field(pattern="^[a-f0-9]{64}$")
+
+
+@router.post("/api/documents/{doc_id}/semantic", summary="确认将关键词资料原位升级为语义检索")
+async def enable_semantic(
+    doc_id: str, req: UpgradeRequest, background_tasks: BackgroundTasks, prefer: str = Header(default=""),
+    current_user: dict = Depends(auth.get_current_user),
+):
+    if not req.confirmed:
+        raise HTTPException(status_code=400, detail="启用语义检索前请确认向量服务调用")
+    enqueue = background_tasks.add_task if prefer.strip().lower() == "respond-async" else None
+    return await _respond(rag.upgrade_document(current_user["id"], doc_id, req.plan_id, enqueue=enqueue))
+
+
+async def _respond(operation):
     try:
-        result = await rag.ingest_document(
-            user_id=user_id, filename=filename, raw_bytes=raw_bytes,
-            enqueue=enqueue, keyword_only=keyword_only,
-        )
+        result = await operation
         if result.get("status") == "pending":
             return JSONResponse(result, status_code=202, headers=_upload_headers(pending=True))
         return result
+    except semantic_index.MissingDocument:
+        raise HTTPException(status_code=404, detail="文档不存在或已被删除") from None
+    except upload_index.IndexConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
     except rag.UploadBusy as exc:
         payload = {"detail": str(exc)}
         if exc.upload_id:
@@ -144,6 +173,11 @@ def read_document(
     )
     if not result:
         raise HTTPException(status_code=404, detail="文档不存在或已被删除")
+    doc = result["document"]
+    if doc["index_mode"] == "keyword" and rag.is_embedding_configured():
+        result["semantic_upgrade"] = semantic_index.plan(
+            current_user["id"], doc, endpoint, model, rag.EMBED_BATCH_SIZE,
+        )
     return result
 
 
