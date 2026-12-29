@@ -270,3 +270,60 @@ def scope_clause(document_ids):
 def has_documents(user_id, db_path=None):
     with get_conn(db_path) as conn:
         return bool(conn.execute("SELECT 1 FROM documents WHERE user_id = ? LIMIT 1", (user_id,)).fetchone())
+
+
+def duplicate_groups(user_id: str, db_path: Path | None = None) -> dict:
+    """显式检查本账号中已有的相同正文。只读操作，跳过不同片段数或不同首尾的候选。"""
+    with get_conn(db_path) as conn:
+        conn.execute("BEGIN")
+        candidates = conn.execute(
+            """SELECT d.id, d.chunk_count FROM documents d WHERE d.user_id = ?
+               AND d.chunk_count IN (
+                   SELECT chunk_count FROM documents WHERE user_id = ? AND chunk_count > 0
+                   GROUP BY chunk_count HAVING count(*) > 1
+               )
+               ORDER BY d.created_at DESC, d.id DESC""",
+            (user_id, user_id),
+        )
+        # 只保留文档编号与摘要，不将原文和向量缓存在 Python 列表中。
+        possible = {}
+        skipped = 0
+        for key, count in candidates:
+            ends = conn.execute(
+                """SELECT c.chunk_index, c.content FROM doc_chunks c JOIN documents d ON d.id = c.doc_id
+                   WHERE d.user_id = ? AND d.id = ? AND c.chunk_index IN (1, ?)
+                   ORDER BY c.chunk_index LIMIT 3""", (user_id, key, count),
+            ).fetchall()
+            if [r[0] for r in ends] != ([1] if count == 1 else [1, count]):
+                skipped += 1
+                continue
+            signature = upload_index.content_fingerprint(r[1] for r in ends)
+            possible.setdefault((count, signature), []).append(key)
+        matches = {}
+        for (count, _), keys in possible.items():
+            if len(keys) < 2:
+                continue
+            for key in keys:
+                try:
+                    digest = upload_index.content_fingerprint(verified_text(conn, user_id, key, count))
+                except ValueError:
+                    skipped += 1
+                    continue
+                matches.setdefault(digest, []).append(key)
+        return {"groups": [ids for ids in matches.values() if len(ids) > 1], "skipped": skipped}
+
+
+def verified_text(conn, user_id, doc_id, count):
+    """旧库可能有不连续或重复的编号。只对连续且完整的原文分组。"""
+    rows = conn.execute(
+        """SELECT c.chunk_index, c.content FROM doc_chunks c JOIN documents d ON d.id = c.doc_id
+           WHERE d.user_id = ? AND d.id = ? ORDER BY c.chunk_index LIMIT ?""",
+        (user_id, doc_id, count + 1),
+    )
+    seen = 0
+    for seen, (index, text) in enumerate(rows, 1):
+        if seen != index:
+            raise ValueError("原文片段序号异常，已停止操作")
+        yield text
+    if not seen or seen != count:
+        raise ValueError("原文片段数量有变化，请刷新资料")

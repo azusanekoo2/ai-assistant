@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 
+from document_store import verified_text
 from storage import get_conn
 import upload_index
 from vector_data import InvalidEmbedding, vector_blobs
@@ -46,18 +47,10 @@ def prepare(user_id, doc_id, plan_id, endpoint, model, batch_size, db_path=None)
             if space == upload_index.space_id(endpoint, model) and doc["embedding_model"] == model:
                 return {**doc, "reused": True}, None, None
             raise upload_index.IndexConflict("仅支持升级纯关键词资料，原索引保持不变")
-        rows = conn.execute(
-            """SELECT c.chunk_index, c.content FROM doc_chunks c JOIN documents d ON d.id = c.doc_id
-               WHERE d.user_id = ? AND d.id = ? ORDER BY c.chunk_index""",
-            (user_id, doc_id),
-        )
-        chunks = []
-        for i, chunk in enumerate(rows, 1):
-            if chunk["chunk_index"] != i:
-                raise upload_index.IndexConflict("原文片段序号异常，已停止升级")
-            chunks.append(chunk["content"])
-        if not chunks or doc["chunk_count"] != len(chunks):
-            raise upload_index.IndexConflict("原文片段数量有变化，请刷新资料")
+        try:
+            chunks = list(verified_text(conn, user_id, doc_id, doc["chunk_count"]))
+        except ValueError as exc:
+            raise upload_index.IndexConflict(str(exc)) from None
     upload = upload_index.Upload.prepare(
         user_id, chunks, endpoint, model, filename=doc["filename"],
         source=upload_index.upgraded_key(key, endpoint, model), upgrade_id=doc_id,

@@ -182,6 +182,11 @@ def fingerprint(endpoint, model, chunks):
 _KEYWORD_SOURCE = ["keyword-only-v1"]
 
 
+def content_fingerprint(chunks):
+    """与关键词入库共用相同的有序内容指纹，不受向量服务、模型和版本变化影响。"""
+    return _chunk_fingerprint(_KEYWORD_SOURCE, chunks)
+
+
 def source_key(user_id, endpoint, model, kind, size, sha256, *, keyword_only=False):
     source = _KEYWORD_SOURCE if keyword_only else _source(endpoint, model)
     return _digest([PARSER_REVISION, user_id, source, kind, size, sha256])
@@ -210,7 +215,7 @@ class Upload:
     def prepare(cls, user_id, chunks, endpoint, model, *, filename=None, source=None, keyword_only=False,
                 upgrade_id=None):
         # 按实际发给模型的有序切片计算，保留切片边界，排除文件名和密钥。
-        digest = (_chunk_fingerprint(_KEYWORD_SOURCE, chunks) if keyword_only
+        digest = (content_fingerprint(chunks) if keyword_only
                   else fingerprint(endpoint, model, chunks))
         space = None if keyword_only else space_id(endpoint, model)
         return cls(user_id, digest, uuid.uuid4().hex, space, len(chunks),

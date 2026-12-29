@@ -27,6 +27,11 @@ def list_documents(current_user: dict = Depends(auth.get_current_user)):
     )
 
 
+@router.get("/api/documents/duplicates", summary="只读检查当前账号中片段完全相同的资料")
+def duplicates(current_user: dict = Depends(auth.get_current_user)):
+    return JSONResponse(document_store.duplicate_groups(current_user["id"]), headers={"Cache-Control": "no-store"})
+
+
 class FileDigest(BaseModel):
     kind: Literal["text", "pdf"]
     size: int = Field(ge=1, le=rag.MAX_FILE_SIZE)
