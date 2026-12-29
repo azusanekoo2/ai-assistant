@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS document_uploads (
 _LOOKUP = """
     SELECT u.upload_id, u.doc_id, u.expires_at, u.source_key, u.total_chunks, u.processed_chunks,
            d.filename, d.file_size, d.chunk_count,
-           d.embedding_model, d.created_at
+           d.embedding_model, d.index_mode, d.created_at
     FROM document_uploads u LEFT JOIN documents d
       ON d.id = u.doc_id AND d.user_id = u.user_id
     WHERE u.user_id = ?
@@ -77,7 +77,7 @@ def _document(row, user_id):
     # 显式选择字段，内部租约、摘要和任务编号都不属于文档元数据。
     return {
         "id": row["doc_id"], "user_id": user_id, "reused": True,
-        **{k: row[k] for k in ("filename", "file_size", "chunk_count", "embedding_model", "created_at")},
+        **{k: row[k] for k in ("filename", "file_size", "chunk_count", "embedding_model", "index_mode", "created_at")},
     }
 
 
@@ -151,10 +151,10 @@ def space_id(endpoint, model):
     return _digest(_source(endpoint, model))
 
 
-def fingerprint(endpoint, model, chunks):
+def _chunk_fingerprint(source, chunks):
     """流式生成与 json.dumps([*source, chunks], ensure_ascii=False) 完全相同的字节。"""
     encoder = json.JSONEncoder(ensure_ascii=False)
-    prefix = encoder.encode(_source(endpoint, model))[:-1] + ", ["
+    prefix = encoder.encode(source)[:-1] + ", ["
     digest = hashlib.sha256(prefix.encode())
     for index, chunk in enumerate(chunks):
         if index:
@@ -164,8 +164,17 @@ def fingerprint(endpoint, model, chunks):
     return digest.hexdigest()
 
 
-def source_key(user_id, endpoint, model, kind, size, sha256):
-    return _digest([PARSER_REVISION, user_id, _source(endpoint, model), kind, size, sha256])
+def fingerprint(endpoint, model, chunks):
+    return _chunk_fingerprint(_source(endpoint, model), chunks)
+
+
+# 单元素列表与向量指纹的两或三元素来源不同，且不依赖密钥、端点和模型配置。
+_KEYWORD_SOURCE = ["keyword-only-v1"]
+
+
+def source_key(user_id, endpoint, model, kind, size, sha256, *, keyword_only=False):
+    source = _KEYWORD_SOURCE if keyword_only else _source(endpoint, model)
+    return _digest([PARSER_REVISION, user_id, source, kind, size, sha256])
 
 
 @dataclass(frozen=True)
@@ -173,17 +182,19 @@ class Upload:
     user_id: str
     fingerprint: str
     owner: str
-    space: str
+    space: str | None
     total_chunks: int
     upload_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     filename: str | None = None
     source: str | None = None
 
     @classmethod
-    def prepare(cls, user_id, chunks, endpoint, model, *, filename=None, source=None):
+    def prepare(cls, user_id, chunks, endpoint, model, *, filename=None, source=None, keyword_only=False):
         # 按实际发给模型的有序切片计算，保留切片边界，排除文件名和密钥。
-        return cls(user_id, fingerprint(endpoint, model, chunks), uuid.uuid4().hex,
-                   space_id(endpoint, model), len(chunks), filename=filename, source=source)
+        digest = (_chunk_fingerprint(_KEYWORD_SOURCE, chunks) if keyword_only
+                  else fingerprint(endpoint, model, chunks))
+        space = None if keyword_only else space_id(endpoint, model)
+        return cls(user_id, digest, uuid.uuid4().hex, space, len(chunks), filename=filename, source=source)
 
     @property
     def key(self):

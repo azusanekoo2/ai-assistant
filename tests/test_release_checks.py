@@ -72,10 +72,8 @@ class OfflineEvidenceTests(unittest.IsolatedAsyncioTestCase):
             path = Path(folder) / "evidence.db"
             db.init_db(path)
             owner = db.create_user("test", "unused", path)["id"]
-            text = rag.extract_text(HANDBOOK_PATH.name, HANDBOOK_PATH.read_bytes())
-            chunks = rag.split_text(text)
-            db.create_document_with_chunks(owner, HANDBOOK_PATH.name, len(text.encode()), "unknown",
-                                           chunks, [[1.0]] * len(chunks), db_path=path)
+            await rag.ingest_document(owner, HANDBOOK_PATH.name, HANDBOOK_PATH.read_bytes(),
+                                      db_path=path, keyword_only=True)
             for case in cases:
                 with self.subTest(case=case["id"]):
                     hits = await rag.hybrid_search(owner, case["question"], TOP_K, path)

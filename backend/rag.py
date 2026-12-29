@@ -241,14 +241,14 @@ class UploadBusy(Exception):
 WAIT_SECONDS = 15
 
 
-def _prepare_upload(user_id, filename, raw_bytes):
+def _prepare_upload(user_id, filename, raw_bytes, keyword_only=False):
     chunks = split_text(extract_text(filename, raw_bytes))
     _, endpoint, model = get_embedding_config()
     kind = "pdf" if Path(filename).suffix.lower() == ".pdf" else "text"
     key = upload_index.source_key(user_id, endpoint, model, kind, len(raw_bytes),
-                                  hashlib.sha256(raw_bytes).hexdigest())
+                                  hashlib.sha256(raw_bytes).hexdigest(), keyword_only=keyword_only)
     return chunks, upload_index.Upload.prepare(
-        user_id, chunks, endpoint, model, filename=filename, source=key,
+        user_id, chunks, endpoint, model, filename=filename, source=key, keyword_only=keyword_only,
     )
 
 
@@ -294,9 +294,12 @@ async def _embed_with_renewal(chunks, upload, db_path, staging):
 
 
 async def _finish_upload(upload, chunks, filename, size, db_path):
-    staging = StagedVectors() if len(chunks) > EMBED_BATCH_SIZE else None
+    staging = StagedVectors() if upload.space is not None and len(chunks) > EMBED_BATCH_SIZE else None
     try:
-        embeddings, model = await _embed_with_renewal(chunks, upload, db_path, staging)
+        if upload.space is None:
+            embeddings, model = None, ""
+        else:
+            embeddings, model = await _embed_with_renewal(chunks, upload, db_path, staging)
         doc = await _offload_atomic(
             db.create_document_with_chunks,
             user_id=upload.user_id, filename=filename, file_size=size,
@@ -328,9 +331,10 @@ async def ingest_document(
     db_path: Path | None = None,
     *,
     enqueue=None,
+    keyword_only: bool = False,
 ) -> dict:
     """同一账户内按实际切片和模型配置去重，保留首份文档名及引用。"""
-    chunks, upload = await asyncio.to_thread(_prepare_upload, user_id, filename, raw_bytes)
+    chunks, upload = await asyncio.to_thread(_prepare_upload, user_id, filename, raw_bytes, keyword_only)
     loop = asyncio.get_running_loop()
     deadline = loop.time() + WAIT_SECONDS
     delay = 0.1
@@ -347,7 +351,7 @@ async def ingest_document(
                 await asyncio.sleep(min(delay, max(0, deadline - loop.time())))
                 delay = min(delay * 2, 1.0)
 
-        if enqueue is not None:
+        if enqueue is not None and not keyword_only:
             if not is_embedding_configured():
                 raise EmbeddingNotConfigured()
             enqueue(_background_upload, upload, chunks, filename, len(raw_bytes), db_path)

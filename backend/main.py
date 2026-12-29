@@ -124,6 +124,7 @@ async def health_check():
         "fast_model": fast_model,
         "deep_model": deep_model,
         "embedding_configured": rag.is_embedding_configured(),
+        "keyword_import": True,
         "embedding_model": embedding_model,
         "max_selected_documents": MAX_SELECTED_DOCUMENTS,
         "mcp_tools_count": len(mcp_manager.list_tools_info()),

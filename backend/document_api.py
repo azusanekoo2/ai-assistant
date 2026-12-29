@@ -34,9 +34,17 @@ class FileDigest(BaseModel):
 
 @router.post("/api/documents/preflight", summary="仅在本人已校验文件中查找相同字节")
 def lookup_document(req: FileDigest, current_user: dict = Depends(auth.get_current_user)):
-    user_id = current_user["id"]
+    return _lookup(req, current_user["id"], keyword_only=False)
+
+
+@router.post("/api/documents/keyword/preflight", summary="仅在本人的关键词资料中核对文件")
+def lookup_keyword(req: FileDigest, current_user: dict = Depends(auth.get_current_user)):
+    return _lookup(req, current_user["id"], keyword_only=True)
+
+
+def _lookup(req, user_id, *, keyword_only):
     _, endpoint, model = rag.get_embedding_config()
-    key = upload_index.source_key(user_id, endpoint, model, req.kind, req.size, req.sha256)
+    key = upload_index.source_key(user_id, endpoint, model, req.kind, req.size, req.sha256, keyword_only=keyword_only)
     with db.get_conn() as conn:
         result = upload_index.lookup_source(conn, user_id, key)
     return JSONResponse(result, headers=_upload_headers(pending=result["status"] == "pending"))
@@ -49,14 +57,25 @@ async def upload_document(
     prefer: str = Header(default=""),
     current_user: dict = Depends(auth.get_current_user),
 ):
+    enqueue = background_tasks.add_task if prefer.strip().lower() == "respond-async" else None
+    return await _ingest(file, current_user["id"], keyword_only=False, enqueue=enqueue)
+
+
+# 单独使用路径，防止旧服务器忽略新参数后误调付费向量服务。
+@router.post("/api/documents/keyword", summary="仅保存原文切片和关键词索引，不请求向量服务")
+async def import_keyword(
+    file: UploadFile = File(...), current_user: dict = Depends(auth.get_current_user),
+):
+    return await _ingest(file, current_user["id"], keyword_only=True)
+
+
+async def _ingest(file, user_id, *, keyword_only, enqueue=None):
     filename = file.filename or "untitled.txt"
     raw_bytes = await file.read(rag.MAX_FILE_SIZE + 1)
     try:
         result = await rag.ingest_document(
-            user_id=current_user["id"],
-            filename=filename,
-            raw_bytes=raw_bytes,
-            enqueue=background_tasks.add_task if prefer.strip().lower() == "respond-async" else None,
+            user_id=user_id, filename=filename, raw_bytes=raw_bytes,
+            enqueue=enqueue, keyword_only=keyword_only,
         )
         if result.get("status") == "pending":
             return JSONResponse(result, status_code=202, headers=_upload_headers(pending=True))

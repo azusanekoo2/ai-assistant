@@ -1,5 +1,6 @@
 """只在指定账号范围内存取知识库文档与切片。"""
 
+from itertools import repeat
 from pathlib import Path
 import uuid
 
@@ -16,17 +17,25 @@ def create_document_with_chunks(
     file_size: int,
     embedding_model: str,
     chunks: list[str],
-    embeddings: list | StagedVectors,
+    embeddings: list | StagedVectors | None,
     db_path: Path | None = None,
     *,
     upload: upload_index.Upload | None = None,
 ) -> dict:
     """在同一事务中原子写入指定用户的文档元信息与全部切片向量（失败自动回滚）。"""
-    if not chunks or len(chunks) != len(embeddings):
-        raise ValueError("切片数量与向量数量不匹配或为空")
-
-    # 在写事务前完成转换和校验，避免大文件长时间占用写锁。
-    vectors = vector_blobs(embeddings)
+    if not chunks:
+        raise ValueError("切片为空")
+    keyword_only = upload is not None and upload.space is None
+    if keyword_only:
+        if embeddings is not None or embedding_model:
+            raise ValueError("关键词模式不能写入向量")
+        # 兼容既有 NOT NULL 列。空 BLOB 表示从未向量化，不参与语义排名。
+        vectors = repeat(b"", len(chunks))
+    else:
+        if embeddings is None or len(chunks) != len(embeddings):
+            raise ValueError("切片数量与向量数量不匹配")
+        vectors = vector_blobs(embeddings)
+    mode = "keyword" if keyword_only else "hybrid"
     doc_id = uuid.uuid4().hex[:12]
     now = now_iso()
 
@@ -34,12 +43,12 @@ def create_document_with_chunks(
         conn.execute(
             """
             INSERT INTO documents (
-                id, user_id, filename, file_size, chunk_count, embedding_model, embedding_space, created_at
+                id, user_id, filename, file_size, chunk_count, embedding_model, embedding_space, index_mode, created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (doc_id, user_id, filename, file_size, len(chunks), embedding_model,
-             upload.space if upload else None, now),
+             upload.space if upload else None, mode, now),
         )
 
         # 将每个向量转成紧凑的 float32 二进制字节（BLOB），省空间且读取极快
@@ -64,6 +73,7 @@ def create_document_with_chunks(
         "file_size": file_size,
         "chunk_count": len(chunks),
         "embedding_model": embedding_model,
+        "index_mode": mode,
         "created_at": now,
     }
 
@@ -72,7 +82,7 @@ def list_documents(user_id: str, db_path: Path | None = None, *, document_ids=No
     """按上传时间倒序获取指定账户内的文档。"""
     with get_conn(db_path) as conn:
         rows = conn.execute(
-            """SELECT id, user_id, filename, file_size, chunk_count, embedding_model, created_at
+            """SELECT id, user_id, filename, file_size, chunk_count, embedding_model, index_mode, created_at
                FROM documents d WHERE d.user_id = ?""" + scope_clause(document_ids) +
             " ORDER BY created_at DESC, id DESC",
             (user_id, *(document_ids or [])),
@@ -130,7 +140,7 @@ def restore_legacy_spaces(conn, user_id: str, endpoint: str, model: str, documen
     rows = conn.execute(
         """SELECT d.id, u.fingerprint FROM documents d
            JOIN document_uploads u ON u.doc_id = d.id AND u.user_id = d.user_id
-           WHERE d.user_id = ? AND d.embedding_space IS NULL AND d.embedding_model = ?""" + scope_clause(document_ids),
+           WHERE d.user_id = ? AND d.embedding_space IS NULL AND d.index_mode = 'hybrid' AND d.embedding_model = ?""" + scope_clause(document_ids),
         (user_id, model, *(document_ids or [])),
     ).fetchall()
     for row in rows:
@@ -152,7 +162,7 @@ def has_vectors(user_id, endpoint, model, db_path=None, document_ids=None):
         restore_legacy_spaces(conn, user_id, endpoint, model, document_ids)
         return bool(conn.execute(
             """SELECT 1 FROM documents d
-               WHERE user_id = ? AND embedding_space = ? AND embedding_model = ?"""
+               WHERE user_id = ? AND index_mode = 'hybrid' AND embedding_space = ? AND embedding_model = ?"""
             + scope_clause(document_ids) + " LIMIT 1",
             (user_id, upload_index.space_id(endpoint, model), model, *(document_ids or [])),
         ).fetchone())
@@ -165,7 +175,7 @@ def search_documents(user_id, query, *, limit=40, offset=0, db_path=None):
         return {"documents": [], "has_more": False}
     with get_conn(db_path) as conn:
         rows = conn.execute(
-            """SELECT d.id, d.filename, d.file_size, d.chunk_count, d.embedding_model, d.created_at,
+            """SELECT d.id, d.filename, d.file_size, d.chunk_count, d.embedding_model, d.index_mode, d.created_at,
                       m.chunk_index, m.content, instr(lower(m.content), lower(:term)) AS position
                FROM documents d
                LEFT JOIN doc_chunks m ON m.id = (
@@ -199,7 +209,7 @@ def read_chunks(user_id, doc_id, *, endpoint, model, page=1, size=6, query="", d
         if not conn.in_transaction:
             conn.execute("BEGIN")
         row = conn.execute(
-            """SELECT id, filename, file_size, chunk_count, embedding_model, created_at,
+            """SELECT id, filename, file_size, chunk_count, embedding_model, index_mode, created_at,
                       embedding_space FROM documents WHERE user_id = ? AND id = ?""",
             (user_id, doc_id),
         ).fetchone()
@@ -207,7 +217,8 @@ def read_chunks(user_id, doc_id, *, endpoint, model, page=1, size=6, query="", d
             return None
         doc = dict(row)
         space = doc.pop("embedding_space")
-        doc["index_compatible"] = space == upload_index.space_id(endpoint, model) and doc["embedding_model"] == model
+        doc["index_compatible"] = (doc["index_mode"] == "hybrid" and space == upload_index.space_id(endpoint, model)
+                                   and doc["embedding_model"] == model)
         where = """FROM doc_chunks c JOIN documents d ON d.id = c.doc_id
                    WHERE d.user_id = ? AND d.id = ?"""
         params = [user_id, doc_id]

@@ -70,6 +70,7 @@ def init_db(db_path: Path | None = None) -> None:
                 chunk_count INTEGER NOT NULL,
                 embedding_model TEXT NOT NULL,
                 embedding_space TEXT,
+                index_mode TEXT NOT NULL DEFAULT 'hybrid' CHECK(index_mode IN ('keyword', 'hybrid')),
                 created_at TEXT NOT NULL,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
             );
@@ -100,6 +101,9 @@ def init_db(db_path: Path | None = None) -> None:
 
         if "embedding_space" not in doc_cols:
             conn.execute("ALTER TABLE documents ADD COLUMN embedding_space TEXT")
+
+        if "index_mode" not in doc_cols:
+            conn.execute("ALTER TABLE documents ADD COLUMN index_mode TEXT NOT NULL DEFAULT 'hybrid'")
 
         msg_cols = _table_columns(conn, "messages")
         if "sources_json" not in msg_cols:

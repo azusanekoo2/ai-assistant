@@ -122,12 +122,12 @@ def search(user_id, query, query_vector, space, model, top_k, db_path=None, docu
         # 直接把 BLOB 加入 JOIN ... ORDER BY 会让 SQLite 为大文档建立临时排序表。
         cursor = conn.execute(
             f"""WITH owned AS (
-                   SELECT id, embedding_space, embedding_model FROM documents d
+                   SELECT id, embedding_space, embedding_model, index_mode FROM documents d
                    WHERE d.user_id = ?{scope_clause(document_ids)}
                )
                SELECT c.id, c.content,
                       CASE WHEN c.doc_id IN (
-                          SELECT id FROM owned WHERE embedding_space = ? AND embedding_model = ?
+                          SELECT id FROM owned WHERE index_mode = 'hybrid' AND embedding_space = ? AND embedding_model = ?
                       ) THEN c.embedding END
                FROM doc_chunks c WHERE c.doc_id IN (SELECT id FROM owned)
                ORDER BY c.doc_id, c.chunk_index""",
