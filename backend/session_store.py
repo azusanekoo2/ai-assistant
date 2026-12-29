@@ -1,0 +1,279 @@
+"""始终在用户会话的范围内读写历史、引用、Trace 和用量。"""
+
+import json
+from pathlib import Path
+import sqlite3
+import uuid
+
+from storage import get_conn, now_iso as _now_iso
+
+# ==================== 会话与消息 CRUD（按 user_id 严格隔离） ====================
+
+
+def create_session(
+    user_id: str,
+    title: str = "新对话",
+    db_path: Path | None = None,
+) -> dict:
+    """为指定用户新建一条会话记录并返回。"""
+    session_id = uuid.uuid4().hex[:12]
+    now = _now_iso()
+    with get_conn(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO sessions (id, user_id, title, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (session_id, user_id, title, now, now),
+        )
+    return {
+        "id": session_id,
+        "user_id": user_id,
+        "title": title,
+        "created_at": now,
+        "updated_at": now,
+    }
+
+
+def list_sessions(
+    user_id: str,
+    db_path: Path | None = None,
+) -> list[dict]:
+    """查询指定用户的全部历史会话，按最近活跃时间倒序排列。"""
+    with get_conn(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT id, user_id, title, created_at, updated_at
+            FROM sessions
+            WHERE user_id = ?
+            ORDER BY updated_at DESC, id DESC
+            """,
+            (user_id,),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def search_sessions(
+    user_id: str,
+    keyword: str,
+    db_path: Path | None = None,
+) -> list[dict]:
+    """按关键词搜索指定用户的历史会话（同时匹配会话标题与消息正文，严格隔离 user_id）。"""
+    cleaned = keyword.strip()
+    if not cleaned:
+        return list_sessions(user_id=user_id, db_path=db_path)
+
+    # 字面匹配。搜索词中的 % 和 _ 不会充当通配符。每个会话只查到第一处命中。
+    with get_conn(db_path) as conn:
+        rows = conn.execute(
+            """
+            SELECT s.id, s.user_id, s.title, s.created_at, s.updated_at
+            FROM sessions AS s
+            WHERE s.user_id = ?
+              AND (instr(lower(s.title), lower(?)) > 0 OR EXISTS (
+                  SELECT 1 FROM messages m
+                  WHERE m.session_id = s.id AND instr(lower(m.content), lower(?)) > 0
+              ))
+            ORDER BY s.updated_at DESC, s.id DESC
+            """,
+            (user_id, cleaned, cleaned),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_session(session_id: str, user_id: str, db_path: Path | None = None) -> dict | None:
+    """读取指定用户的单条会话。"""
+    with get_conn(db_path) as conn:
+        row = conn.execute(
+            """SELECT id, user_id, title, created_at, updated_at
+               FROM sessions WHERE id = ? AND user_id = ?""",
+            (session_id, user_id),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def delete_session(
+    session_id: str,
+    user_id: str,
+    db_path: Path | None = None,
+) -> bool:
+    """删除指定用户的会话（外键级联自动清空其下所有消息）。"""
+    with get_conn(db_path) as conn:
+        conn.execute(
+            "DELETE FROM messages WHERE session_id IN (SELECT id FROM sessions WHERE id = ? AND user_id = ?)",
+            (session_id, user_id),
+        )
+        cursor = conn.execute(
+            "DELETE FROM sessions WHERE id = ? AND user_id = ?",
+            (session_id, user_id),
+        )
+        return cursor.rowcount > 0
+
+
+def add_message(
+    session_id: str,
+    role: str,
+    content: str,
+    sources: list[dict] | None = None,
+    prompt_tokens: int = 0,
+    completion_tokens: int = 0,
+    trace: dict | None = None,
+    db_path: Path | None = None,
+    *,
+    user_id: str,
+    document_scope: list[dict] | None = None,
+) -> dict | None:
+    """写入一条消息并更新会话活跃时间（首条用户消息自动生成会话标题）。"""
+    now = _now_iso()
+    sources_json = json.dumps(sources, ensure_ascii=False) if sources else None
+    trace_json = json.dumps(trace, ensure_ascii=False) if trace else None
+    safe_prompt = max(0, int(prompt_tokens or 0))
+    safe_completion = max(0, int(completion_tokens or 0))
+
+    scope_json = json.dumps(document_scope, ensure_ascii=False) if document_scope else None
+    with get_conn(db_path) as conn:
+        cursor = conn.execute(
+            """INSERT INTO messages (
+                   session_id, role, content, sources_json, trace_json, scope_json,
+                   prompt_tokens, completion_tokens, created_at
+               )
+               SELECT id, ?, ?, ?, ?, ?, ?, ?, ? FROM sessions WHERE id = ? AND user_id = ?""",
+            (role, content, sources_json, trace_json, scope_json, safe_prompt, safe_completion,
+             now, session_id, user_id),
+        )
+        # 会话可能在模型流式回复期间被删除，不向孤立或不属于本人的会话写入。
+        if not cursor.rowcount:
+            return None
+        message_id = cursor.lastrowid
+        title = None
+        if role == "user":
+            earlier = conn.execute(
+                """SELECT 1 FROM messages m JOIN sessions s ON s.id = m.session_id
+                   WHERE s.user_id = ? AND s.id = ? AND m.role = 'user' AND m.id < ? LIMIT 1""",
+                (user_id, session_id, message_id),
+            ).fetchone()
+            if not earlier:
+                clean = " ".join(content.strip().split())
+                title = (clean[:20] + ("..." if len(clean) > 20 else "")) or "新对话"
+        conn.execute(
+            "UPDATE sessions SET title = COALESCE(?, title), updated_at = ? WHERE id = ? AND user_id = ?",
+            (title, now, session_id, user_id),
+        )
+
+    return {
+        "id": message_id,
+        "session_id": session_id,
+        "role": role,
+        "content": content,
+        "sources": sources or [],
+        "document_scope": document_scope or [],
+        "trace": trace,
+        "prompt_tokens": safe_prompt,
+        "completion_tokens": safe_completion,
+        "created_at": now,
+    }
+
+
+def _row_to_message(row: sqlite3.Row) -> dict:
+    """将数据库消息行格式化为前端友好的字典（解析 sources_json、trace_json 与 Token 统计）。"""
+    sources = []
+    if row["sources_json"]:
+        try:
+            sources = json.loads(row["sources_json"])
+        except json.JSONDecodeError:
+            sources = []
+    trace = None
+    if "trace_json" in row.keys() and row["trace_json"]:
+        try:
+            trace = json.loads(row["trace_json"])
+        except json.JSONDecodeError:
+            trace = None
+    try:
+        document_scope = json.loads(row["scope_json"] or "[]")
+    except json.JSONDecodeError:
+        document_scope = []
+    return {
+        "id": row["id"],
+        "session_id": row["session_id"],
+        "role": row["role"],
+        "content": row["content"],
+        "sources": sources,
+        "document_scope": document_scope,
+        "trace": trace,
+        "prompt_tokens": int(row["prompt_tokens"] or 0),
+        "completion_tokens": int(row["completion_tokens"] or 0),
+        "created_at": row["created_at"],
+    }
+
+
+def _history(conn, user_id, session_id, *, limit, before_id=None):
+    sql = """SELECT m.* FROM messages m JOIN sessions s ON s.id = m.session_id
+             WHERE s.user_id = ? AND s.id = ?"""
+    params = [user_id, session_id]
+    if before_id is not None:
+        sql += " AND m.id < ?"
+        params.append(before_id)
+    if limit is None:
+        rows = conn.execute(sql + " ORDER BY m.id", params)
+        return [_row_to_message(row) for row in rows]
+    rows = conn.execute(sql + " ORDER BY m.id DESC LIMIT ?", (*params, limit)).fetchall()
+    return [_row_to_message(row) for row in reversed(rows)]
+
+
+def get_messages(
+    session_id: str,
+    limit: int | None = None,
+    db_path: Path | None = None,
+    *,
+    user_id: str,
+) -> list[dict]:
+    """只读取本人会话，按时间正序返回最近 limit 条。"""
+    with get_conn(db_path) as conn:
+        return _history(conn, user_id, session_id, limit=limit)
+
+
+def message_page(user_id, session_id, *, limit=None, before_id=None, db_path=None):
+    """一次快照读取会话与消息。向前翻页用最早消息 ID，避免新增消息引起偏移重复。"""
+    with get_conn(db_path) as conn:
+        conn.execute("BEGIN")
+        session = conn.execute(
+            "SELECT id, user_id, title, created_at, updated_at FROM sessions WHERE user_id = ? AND id = ?",
+            (user_id, session_id),
+        ).fetchone()
+        if not session:
+            return None
+        # 旧客户端不传分页参数时仍返回全部历史。
+        page_size = limit if limit is not None else (30 if before_id is not None else None)
+        messages = _history(conn, user_id, session_id, before_id=before_id,
+                            limit=None if page_size is None else page_size + 1)
+        has_more = page_size is not None and len(messages) > page_size
+        if has_more:
+            messages = messages[1:]
+        return {"session": dict(session), "messages": messages, "has_more": has_more,
+                "before_id": messages[0]["id"] if has_more else None}
+
+
+def get_user_usage(
+    user_id: str,
+    db_path: Path | None = None,
+) -> dict:
+    """汇总指定用户的累计 Token 消耗（仅统计仍保留的会话记录）。"""
+    with get_conn(db_path) as conn:
+        row = conn.execute(
+            """
+            SELECT
+                COALESCE(SUM(m.prompt_tokens), 0) AS prompt_tokens,
+                COALESCE(SUM(m.completion_tokens), 0) AS completion_tokens
+            FROM messages AS m
+            JOIN sessions AS s ON m.session_id = s.id
+            WHERE s.user_id = ?
+            """,
+            (user_id,),
+        ).fetchone()
+    prompt_tokens = int(row["prompt_tokens"] or 0)
+    completion_tokens = int(row["completion_tokens"] or 0)
+    return {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": prompt_tokens + completion_tokens,
+    }

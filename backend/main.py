@@ -8,7 +8,7 @@ from pathlib import Path
 
 import uvicorn
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -222,11 +222,13 @@ def delete_session(
 def get_session_messages(
     session_id: str,
     current_user: dict = Depends(auth.get_current_user),
+    limit: int | None = Query(default=None, ge=1, le=100),
+    before_id: int | None = Query(default=None, ge=1, le=2**63 - 1),
 ):
-    session = db.get_session(session_id=session_id, user_id=current_user["id"])
-    if not session:
+    page = db.message_page(current_user["id"], session_id, limit=limit, before_id=before_id)
+    if page is None:
         raise HTTPException(status_code=404, detail="会话不存在")
-    return {"session": session, "messages": db.get_messages(session_id, user_id=current_user["id"])}
+    return page
 
 
 app.include_router(document_api.router)

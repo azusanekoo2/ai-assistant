@@ -35,7 +35,7 @@ COPY backend/agent.py backend/approval.py backend/auth.py \
      backend/builtin_mcp_server.py backend/chat_stream.py backend/db.py \
      backend/document_api.py backend/document_store.py backend/main.py \
      backend/mcp_bridge.py backend/rag.py backend/retrieval.py \
-     backend/semantic_index.py backend/storage.py backend/trace_util.py backend/upload_index.py \
+     backend/semantic_index.py backend/session_store.py backend/storage.py backend/trace_util.py backend/upload_index.py \
      backend/vector_data.py backend/web_tools.py ./
 
 # 拷贝阶段 1 构建好的前端静态文件，由 FastAPI 同源托管
