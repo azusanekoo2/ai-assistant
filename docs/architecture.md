@@ -48,6 +48,9 @@ flowchart TB
 erDiagram
     users ||--o{ sessions : "拥有"
     users ||--o{ documents : "拥有"
+    users ||--o{ document_groups : "保存选择"
+    document_groups ||--o{ document_group_members : "有序成员"
+    documents ||--o{ document_group_members : "同账号的引用"
     sessions ||--o{ messages : "包含(级联删除)"
     users ||--o{ document_uploads : "按账户认领上传任务"
     documents o|--o| document_uploads : "完成后关联"
@@ -88,6 +91,20 @@ erDiagram
         TEXT embedding_space
         TEXT index_mode
         TEXT created_at
+    }
+    document_groups {
+        TEXT user_id PK,FK
+        TEXT id PK
+        TEXT name
+        TEXT name_key
+        INTEGER revision
+        TEXT updated_at
+    }
+    document_group_members {
+        TEXT user_id PK,FK
+        TEXT group_id PK,FK
+        TEXT doc_id PK,FK
+        INTEGER position
     }
     document_uploads {
         TEXT user_id PK,FK
@@ -178,3 +195,9 @@ MCP 审批从创建请求时起按单调时钟计时，默认 60 秒。用户可
 模型输出的 Markdown 图片默认只展示替代文字与目标主机。用户单独点击后，浏览器才会请求相应图片，禁用来源页传递。点击仍会让图片服务收到网络地址、请求网址及浏览器依自身策略携带的站点信息。相对路径、非 HTTP(S) 协议及带用户信息的网址不会生成可加载的图片或链接。该行为独立于服务器网页工具的逐跳公网检查。
 
 完整操作和返回码见 [资料库说明](library.md)。可重复的基准与验证步骤见 [验证说明](verification.md)。
+
+## 资料组与片段预览
+
+`document_groups.py` 只保存有序文档引用，组名经 NFC 和大小写归一后在本账号内唯一。成员通过 `(user_id,group_id)`、`(user_id,doc_id)` 联合外键绑定同一账号。写入以短事务核对完整选择和期望版本，删除文档时在同一事务推进受影响组的版本并级联清理成员。空组保留，不能直接用于查询。对话和查找使用用户确认过的文档 ID 快照，后续组编辑不会改写历史问答。
+
+`POST /api/documents/retrieve` 复用 `rag.search_passages`。未启用语义时不检查兼容向量、不发送模型请求、不读取向量 BLOB。启用后需先通过完整的选定范围校验，查询向量不可用则保留本地关键词结果。对话继续使用原 `hybrid_search` 返回结构。纯关键词下仅在相邻 RRF 排名的得分之差严格大于四位小数舍入精度时才用有界候选集。保留原同分顺序，收集到足够多完全覆盖查询词的片段后可以停止读取。语义与关键词融合时仍使用全局排名。

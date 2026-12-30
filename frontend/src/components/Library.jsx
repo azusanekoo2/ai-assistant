@@ -246,7 +246,7 @@ export default function Library({ library, onApply, backendInfo }) {
                     <p role="status" className="truncate px-3 py-1.5 text-xs text-[#B4B4B4]" title={groupName}>已选用「{groupName}」</p>
                   )}
                   {missing && (
-                    <p role="alert" className="px-3 py-1.5 text-xs leading-relaxed text-amber-200">
+                    <p role="status" className="px-3 py-1.5 text-xs leading-relaxed text-amber-200">
                       部分所选资料已失效。
                       <button type="button" className="underline" onClick={() => {
                         setGroupName(''); setSelection(chosen.map((doc) => doc.id))

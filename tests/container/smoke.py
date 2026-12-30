@@ -149,6 +149,41 @@ def check_chat(user, other, doc_id):
     return session_id
 
 
+def save_group(user, other, doc_id, upgraded):
+    data = {"name": "受控范围", "document_ids": [upgraded, doc_id]}
+    item = api("/api/document-groups", data, token=user)
+    path = "/api/document-groups/" + item["id"]
+    assert [doc["id"] for doc in item["documents"]] == data["document_ids"]
+    assert api("/api/document-groups", token=other)["groups"] == []
+    api(path, token=other, expected=404)
+    api(path + "?revision=1", token=other, method="DELETE", expected=404)
+    api("/api/document-groups", data, token=other, expected=404)
+    query = {"query": "evidence", "document_ids": data["document_ids"]}
+    result = api("/api/documents/retrieve", query, token=user)
+    assert result["semantic"] == "not_requested" and [h["doc_id"] for h in result["hits"]] == [doc_id]
+    api("/api/documents/retrieve", {**query, "use_semantic": True}, token=other, expected=404)
+    assert EmbeddingServer.calls == 5
+    search = api("/api/documents/retrieve", {**query, "use_semantic": True}, token=user)
+    assert search["semantic"] == "ready" and search["hits"][0]["doc_id"] == doc_id
+    assert EmbeddingServer.calls == 6 and EmbeddingServer.chats == 3
+    return item["id"]
+
+
+def verify_group(user, group_id, doc_id, upgraded):
+    path = "/api/document-groups/" + group_id
+    item = api(path + "?revision=1", token=user)
+    assert item["name"] == "受控范围" and [d["id"] for d in item["documents"]] == [upgraded, doc_id]
+    local = api("/api/documents/retrieve", {"query": "evidence"}, token=user)
+    assert local["hits"][0]["matched_terms"] == ["evidence"]
+    updated = api(path, {"revision": 1, "name": "更新后的组"}, token=user, method="PATCH")
+    assert updated["revision"] == 2
+    api(path + "?revision=1", token=user, method="DELETE", expected=409)
+    api(path + "?revision=2", token=user, method="DELETE")
+    assert api("/api/document-groups", token=user)["groups"] == []
+    assert len(api("/api/documents", token=user)["documents"]) == 2
+    assert EmbeddingServer.calls == EmbeddingServer.chats == 0
+
+
 def verify():
     for _ in range(120):
         try:
@@ -195,12 +230,14 @@ def verify():
         api("/api/documents/" + separate["id"], token=other, method="DELETE")
         assert api("/api/documents", token=other)["documents"] == []
         assert api(chunks, token=user)["chunks"][0]["content"] == "evidence"
+        state["group"] = save_group(user, other, doc["id"], upgraded)
         STATE.write_text(json.dumps({**state, "id": doc["id"], "upgraded": upgraded, "session": session}))
-        print("PASS image, static assets, MCP, JWT, real SDK embeddings, async upgrade, scoped SSE, overview, ownership")
+        print("PASS image, static assets, MCP, JWT, real SDK embeddings, async upgrade, scoped SSE, overview, ownership, passage search")
     else:
         state = json.loads(STATE.read_text())
         doc_id = state.pop("id")
         upgraded = state.pop("upgraded")
+        group_id = state.pop("group")
         session = state.pop("session")
         user = api("/api/auth/login", state)["token"]
         docs = api("/api/documents", token=user)["documents"]
@@ -211,14 +248,15 @@ def verify():
         assert messages[1]["sources"][0]["doc_id"] == doc_id
         assert messages[1]["trace"]["parent_message_id"] == messages[0]["id"]
         links = api("/api/documents/" + doc_id + "/references", token=user)
-        assert links["total"] == links["questions"] == links["answers"] == 1
+        assert links["total"] == links["questions"] == links["answers"] == links["group_count"] == 1
+        verify_group(user, group_id, doc_id, upgraded)
         target = links["sessions"][0]["last_message_id"]
         located = api(f"/api/sessions/{session}/messages?around_id={target}&limit=1", token=user)
         assert located["messages"] == [messages[1]] and located["target_id"] == target
         copy = api("/api/documents", b"evidence", token=user, upload=True)
         assert copy["reused"] and copy["id"] == doc_id and EmbeddingServer.calls == 0
         assert EmbeddingServer.chats == 0
-        print("PASS persistent documents, citation and trace after restart, zero new model requests")
+        print("PASS persistent documents, groups, citation and trace after restart, zero new model requests")
 
 
 with ThreadingHTTPServer(("127.0.0.1", 9193), EmbeddingServer) as server:
