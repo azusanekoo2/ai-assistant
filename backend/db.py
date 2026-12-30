@@ -44,6 +44,8 @@ def init_db(db_path: Path | None = None) -> None:
                 id TEXT PRIMARY KEY,
                 user_id TEXT,
                 title TEXT NOT NULL,
+                pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
+                revision INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -98,6 +100,11 @@ def init_db(db_path: Path | None = None) -> None:
         session_cols = _table_columns(conn, "sessions")
         if "user_id" not in session_cols:
             conn.execute("ALTER TABLE sessions ADD COLUMN user_id TEXT")
+
+        if "pinned" not in session_cols:
+            conn.execute("ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1))")
+        if "revision" not in session_cols:
+            conn.execute("ALTER TABLE sessions ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
 
         doc_cols = _table_columns(conn, "documents")
         if "user_id" not in doc_cols:

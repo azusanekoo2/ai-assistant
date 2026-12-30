@@ -10,6 +10,18 @@ from storage import get_conn, now_iso as _now_iso
 # ==================== 会话与消息 CRUD（按 user_id 严格隔离） ====================
 
 
+TITLE_LIMIT = 80
+
+
+class SessionChanged(Exception):
+    def __init__(self):
+        super().__init__("对话已更新，请刷新后再确认")
+
+
+def _session(row):
+    return {**dict(row), "pinned": bool(row["pinned"])} if row else None
+
+
 def create_session(
     user_id: str,
     title: str = "新对话",
@@ -30,6 +42,8 @@ def create_session(
         "id": session_id,
         "user_id": user_id,
         "title": title,
+        "pinned": False,
+        "revision": 1,
         "created_at": now,
         "updated_at": now,
     }
@@ -43,14 +57,14 @@ def list_sessions(
     with get_conn(db_path) as conn:
         rows = conn.execute(
             """
-            SELECT id, user_id, title, created_at, updated_at
+            SELECT id, user_id, title, pinned, revision, created_at, updated_at
             FROM sessions
             WHERE user_id = ?
             ORDER BY updated_at DESC, id DESC
             """,
             (user_id,),
         ).fetchall()
-    return [dict(row) for row in rows]
+    return [_session(row) for row in rows]
 
 
 def search_sessions(
@@ -66,7 +80,7 @@ def search_sessions(
     # 从每个会话的末尾反向定位最新的字面命中。只返回有界摘要，历史正文按需读取。
     with get_conn(db_path) as conn:
         rows = conn.execute(
-            """SELECT s.id, s.user_id, s.title, s.created_at, s.updated_at,
+            """SELECT s.id, s.user_id, s.title, s.pinned, s.revision, s.created_at, s.updated_at,
                       m.id AS match_id,
                       substr(m.content, max(1, instr(lower(m.content), lower(?)) - 24), 96) AS excerpt
                FROM sessions s LEFT JOIN messages m ON m.session_id=s.id AND m.id=(
@@ -77,27 +91,77 @@ def search_sessions(
                ORDER BY s.updated_at DESC, s.id DESC""",
             (cleaned, cleaned, user_id, cleaned),
         )
-        return [dict(row) for row in rows]
+        return [_session(row) for row in rows]
 
 
 def get_session(session_id: str, user_id: str, db_path: Path | None = None) -> dict | None:
     """读取指定用户的单条会话。"""
     with get_conn(db_path) as conn:
         row = conn.execute(
-            """SELECT id, user_id, title, created_at, updated_at
+            """SELECT id, user_id, title, pinned, revision, created_at, updated_at
                FROM sessions WHERE id = ? AND user_id = ?""",
             (session_id, user_id),
         ).fetchone()
-    return dict(row) if row else None
+    return _session(row)
+
+
+def _details(conn, user_id, session_id):
+    row = conn.execute(
+        """SELECT s.id, s.title, s.pinned, s.revision, s.created_at, s.updated_at,
+                  (SELECT COUNT(*) FROM messages m WHERE m.session_id=s.id) AS message_count
+           FROM sessions s WHERE s.user_id = ? AND s.id = ?""",
+        (user_id, session_id),
+    ).fetchone()
+    return _session(row)
+
+
+def details(user_id, session_id, db_path=None):
+    """只取会话元数据与消息数量，不读取正文。"""
+    with get_conn(db_path) as conn:
+        return _details(conn, user_id, session_id)
+
+
+def _check_revision(conn, user_id, session_id, expected):
+    row = conn.execute(
+        "SELECT revision FROM sessions WHERE user_id = ? AND id = ?", (user_id, session_id),
+    ).fetchone()
+    if row and row["revision"] != expected:
+        raise SessionChanged
+    return row is not None
+
+
+def update_session(user_id, session_id, expected, *, title=None, pinned=None, db_path=None):
+    """元数据编辑不改变最近一次消息时间。检查版本与写入在同一事务内完成。"""
+    if title is None and pinned is None:
+        raise ValueError("请指定标题或置顶状态")
+    if title is not None:
+        title = title.strip()
+        if not title or len(title) > TITLE_LIMIT or not title.isprintable():
+            raise ValueError(f"请输入 1 至 {TITLE_LIMIT} 字的标题，不含控制字符")
+    with get_conn(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if not _check_revision(conn, user_id, session_id, expected):
+            return None
+        conn.execute(
+            """UPDATE sessions SET title=COALESCE(?, title), pinned=COALESCE(?, pinned), revision=revision+1
+               WHERE user_id = ? AND id = ?""",
+            (title, pinned, user_id, session_id),
+        )
+        return _details(conn, user_id, session_id)
 
 
 def delete_session(
     session_id: str,
     user_id: str,
     db_path: Path | None = None,
+    *,
+    expected: int | None = None,
 ) -> bool:
-    """删除指定用户的会话（外键级联自动清空其下所有消息）。"""
+    """先核对版本再删除。原版调用可不传版本，旧库即使缺少级联外键也会清理消息。"""
     with get_conn(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if expected is not None and not _check_revision(conn, user_id, session_id, expected):
+            return False
         conn.execute(
             "DELETE FROM messages WHERE session_id IN (SELECT id FROM sessions WHERE id = ? AND user_id = ?)",
             (session_id, user_id),
@@ -155,7 +219,8 @@ def add_message(
                 clean = " ".join(content.strip().split())
                 title = (clean[:20] + ("..." if len(clean) > 20 else "")) or "新对话"
         conn.execute(
-            "UPDATE sessions SET title = COALESCE(?, title), updated_at = ? WHERE id = ? AND user_id = ?",
+            """UPDATE sessions SET title = CASE WHEN title='新对话' THEN COALESCE(?, title) ELSE title END,
+                      updated_at = ?, revision = revision + 1 WHERE id = ? AND user_id = ?""",
             (title, now, session_id, user_id),
         )
 
@@ -260,19 +325,19 @@ def message_page(user_id, session_id, *, limit=None, before_id=None, after_id=No
     with get_conn(db_path) as conn:
         conn.execute("BEGIN")
         session = conn.execute(
-            "SELECT id, user_id, title, created_at, updated_at FROM sessions WHERE user_id = ? AND id = ?",
+            "SELECT id, user_id, title, pinned, revision, created_at, updated_at FROM sessions WHERE user_id = ? AND id = ?",
             (user_id, session_id),
         ).fetchone()
         if not session:
             return None
         if around_id is not None:
             page = _around(conn, user_id, session_id, around_id, limit or 30)
-            return {"session": dict(session), **page} if page else None
+            return {"session": _session(session), **page} if page else None
         if after_id is not None:
             size = limit or 30
             rows = _history(conn, user_id, session_id, after_id=after_id, limit=size + 1)
             more = len(rows) > size
-            return {"session": dict(session), "messages": rows[:size], "has_more": more,
+            return {"session": _session(session), "messages": rows[:size], "has_more": more,
                     "after_id": rows[size - 1]["id"] if more else None}
         # 旧客户端不传分页参数时仍返回全部历史。
         page_size = limit if limit is not None else (30 if before_id is not None else None)
@@ -281,7 +346,7 @@ def message_page(user_id, session_id, *, limit=None, before_id=None, after_id=No
         has_more = page_size is not None and len(messages) > page_size
         if has_more:
             messages = messages[1:]
-        return {"session": dict(session), "messages": messages, "has_more": has_more,
+        return {"session": _session(session), "messages": messages, "has_more": has_more,
                 "before_id": messages[0]["id"] if has_more else None}
 
 

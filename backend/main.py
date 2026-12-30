@@ -8,7 +8,7 @@ from pathlib import Path
 import anyio
 import uvicorn
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -26,6 +26,7 @@ import db
 from mcp_bridge import mcp_manager
 import rag
 import document_api
+import session_api
 import document_store
 import document_focus
 from document_focus import DocumentIds, Focus, MAX_SELECTED_DOCUMENTS
@@ -143,6 +144,7 @@ def health_check():
         "keyword_import": True,
         "passage_search": True,
         "document_groups": True,
+        "session_management": True,
         "embedding_model": embedding_model,
         "max_selected_documents": MAX_SELECTED_DOCUMENTS,
         "max_focus_excerpts": document_focus.MAX_EXCERPTS,
@@ -221,45 +223,7 @@ def get_me(current_user: dict = Depends(auth.get_current_user)):
 # ==================== 会话与知识库接口（强制 user_id 隔离） ====================
 
 
-@app.get("/api/sessions", summary="获取或搜索当前用户的历史会话列表")
-def list_sessions(
-    q: str = "",
-    current_user: dict = Depends(auth.get_current_user),
-):
-    keyword = q.strip()
-    if keyword:
-        return {"sessions": db.search_sessions(user_id=current_user["id"], keyword=keyword)}
-    return {"sessions": db.list_sessions(user_id=current_user["id"])}
-
-
-@app.delete("/api/sessions/{session_id}", summary="删除当前用户的指定会话")
-def delete_session(
-    session_id: str,
-    current_user: dict = Depends(auth.get_current_user),
-):
-    if not db.delete_session(session_id=session_id, user_id=current_user["id"]):
-        raise HTTPException(status_code=404, detail="会话不存在或已被删除")
-    return {"deleted": True, "id": session_id}
-
-
-@app.get("/api/sessions/{session_id}/messages", summary="获取当前用户指定会话的历史消息")
-def get_session_messages(
-    session_id: str,
-    current_user: dict = Depends(auth.get_current_user),
-    limit: int | None = Query(default=None, ge=1, le=100),
-    before_id: int | None = Query(default=None, ge=1, le=2**63 - 1),
-    after_id: int | None = Query(default=None, ge=1, le=2**63 - 1),
-    around_id: int | None = Query(default=None, ge=1, le=2**63 - 1),
-):
-    if sum(cursor is not None for cursor in (before_id, after_id, around_id)) > 1:
-        raise HTTPException(status_code=400, detail="每次只能指定一个消息位置")
-    page = db.message_page(current_user["id"], session_id, limit=limit, before_id=before_id,
-                           after_id=after_id, around_id=around_id)
-    if page is None:
-        raise HTTPException(status_code=404, detail="会话不存在")
-    return page
-
-
+app.include_router(session_api.router)
 app.include_router(document_api.router)
 
 
