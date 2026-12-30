@@ -150,7 +150,8 @@ class TestTraceAndEndToEndSSE(unittest.TestCase):
                     def _chunk(content=None, tool_calls=None, usage=None):
                         delta = SimpleNamespace(content=content, tool_calls=tool_calls, reasoning_content=None)
                         return SimpleNamespace(
-                            choices=[SimpleNamespace(delta=delta)] if (content or tool_calls) else [],
+                            choices=[SimpleNamespace(delta=delta, finish_reason="tool_calls" if tool_calls else "stop")]
+                            if (content or tool_calls) else [],
                             usage=usage,
                         )
 

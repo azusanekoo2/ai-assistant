@@ -13,7 +13,8 @@ from chat_transport import close_safely, public_error
 from approval import ApprovalManager, approval_manager
 import db
 from mcp_bridge import WebMCPManager, mcp_manager
-from trace_util import TurnTracer, extract_usage_dict
+from completion_round import CompletionRound, IncompleteReply
+from trace_util import TurnTracer
 
 MAX_DISPLAY_SOURCES = 6
 
@@ -63,6 +64,7 @@ async def generate_chat_sse(
     tracer = TurnTracer(model=model, mode=mode)
     saved_assistant = False
     outcome = "stopped"
+    failure = {}
     pending_approval_id: str | None = None
 
     mcp_schemas = mcp.get_openai_schemas() if document_ids is None else []
@@ -91,6 +93,7 @@ async def generate_chat_sse(
             trace["parent_message_id"] = parent_message_id
         if outcome != "complete":
             trace["finish_status"] = outcome
+            trace.update(failure)
         return trace
 
     async def persist_assistant_reply():
@@ -100,8 +103,6 @@ async def generate_chat_sse(
         # 在写库前标记，只允许一次提交尝试，防止响应取消和 finally 重复入库。
         saved_assistant = True
         full_reply = "".join(chunks)
-        if not full_reply and outcome == "complete" and not (tracer.prompt_tokens or tracer.completion_tokens):
-            return
         with anyio.CancelScope(shield=True):
             await anyio.to_thread.run_sync(lambda: db.add_message(
                 session_id, "assistant", full_reply, user_id=user_id,
@@ -109,6 +110,21 @@ async def generate_chat_sse(
                 prompt_tokens=tracer.prompt_tokens, completion_tokens=tracer.completion_tokens,
                 trace=snapshot(),
             ))
+
+    async def summary_frame():
+        final_trace = snapshot()
+        usage_payload = {
+            "usage": await anyio.to_thread.run_sync(db.get_user_usage, user_id),
+            "turn_usage": {
+                "prompt_tokens": tracer.prompt_tokens,
+                "completion_tokens": tracer.completion_tokens,
+                "cached_tokens": tracer.cached_tokens,
+                "total_tokens": tracer.prompt_tokens + tracer.completion_tokens,
+                "cost_cny": final_trace["cost_cny"],
+            },
+            "trace": final_trace,
+        }
+        return f"data: {json.dumps(usage_payload, ensure_ascii=False)}\n\n"
 
     try:
         yield f"data: {json.dumps({'session': updated_session}, ensure_ascii=False)}\n\n"
@@ -128,92 +144,45 @@ async def generate_chat_sse(
                 create_kwargs["tools"] = all_tools
                 create_kwargs["tool_choice"] = "auto"
 
-            t0_llm = time.perf_counter()
+            current = CompletionRound()
+            calls = []
             active_stream = await client.chat.completions.create(**create_kwargs)
-            round_text_parts: list[str] = []
-            reasoning_parts: list[str] = []
-            tool_calls_acc: dict[int, dict] = {}
-            r_prompt = 0
-            r_comp = 0
-            r_cached = 0
+            try:
+                async for chunk in active_stream:
+                    text = current.accept(chunk)
+                    if text:
+                        chunks.append(text)
+                        yield f"data: {json.dumps({'content': text}, ensure_ascii=False)}\n\n"
+                calls = current.validated_calls(create_kwargs.get("tools"))
+            finally:
+                current.record(tracer, round_idx + 1, calls)
+                await close_safely(active_stream)
+                active_stream = None
 
-            async for chunk in active_stream:
-                if getattr(chunk, "usage", None) is not None:
-                    p, c, cached = extract_usage_dict(chunk.usage)
-                    r_prompt += p
-                    r_comp += c
-                    r_cached += cached
-                if not chunk.choices:
-                    continue
-
-                delta = chunk.choices[0].delta
-                if getattr(delta, "reasoning_content", None):
-                    reasoning_parts.append(delta.reasoning_content)
-                if delta.content:
-                    round_text_parts.append(delta.content)
-                    chunks.append(delta.content)
-                    yield f"data: {json.dumps({'content': delta.content}, ensure_ascii=False)}\n\n"
-
-                if delta.tool_calls:
-                    for tc in delta.tool_calls:
-                        entry = tool_calls_acc.setdefault(
-                            tc.index,
-                            {"id": "", "type": "function", "function": {"name": "", "arguments": ""}},
-                        )
-                        if tc.id:
-                            entry["id"] = tc.id
-                        if tc.function and tc.function.name:
-                            entry["function"]["name"] += tc.function.name
-                        if tc.function and tc.function.arguments:
-                            entry["function"]["arguments"] += tc.function.arguments
-
-            await close_safely(active_stream)
-            active_stream = None
-
-            llm_ms = (time.perf_counter() - t0_llm) * 1000.0
-            ordered_calls = [tool_calls_acc[i] for i in sorted(tool_calls_acc)]
-            tracer.add_llm_round(
-                round_idx=round_idx + 1,
-                latency_ms=llm_ms,
-                prompt_tokens=r_prompt,
-                completion_tokens=r_comp,
-                cached_tokens=r_cached,
-                tool_names=[tc["function"]["name"] for tc in ordered_calls],
-            )
             yield f"data: {json.dumps({'trace': tracer.snapshot()}, ensure_ascii=False)}\n\n"
-
-            if not ordered_calls:
+            if not calls:
                 break
-            if selected_sources:
-                raise RuntimeError("unexpected tool call in excerpt-only response")
 
             assistant_msg: dict = {
                 "role": "assistant",
-                "content": "".join(round_text_parts) or None,
-                "tool_calls": ordered_calls,
+                "content": "".join(current.content) or None,
+                "tool_calls": [tc for tc, _ in calls],
             }
-            if reasoning_parts:
-                assistant_msg["reasoning_content"] = "".join(reasoning_parts)
+            if current.reasoning:
+                assistant_msg["reasoning_content"] = "".join(current.reasoning)
             llm_messages.append(assistant_msg)
 
-            for tc in ordered_calls:
+            for tc, parsed_args in calls:
                 fn_name = tc["function"]["name"]
                 raw_args = tc["function"]["arguments"]
-                detail = ""
-                try:
-                    parsed_args = json.loads(raw_args) if raw_args.strip() else {}
-                    if not isinstance(parsed_args, dict):
-                        parsed_args = {}
-                    detail = str(
-                        parsed_args.get("query")
-                        or parsed_args.get("url")
-                        or parsed_args.get("expression")
-                        or parsed_args.get("target_tz")
-                        or str(parsed_args.get("text", ""))[:40]
-                        or ""
-                    ).strip()
-                except json.JSONDecodeError:
-                    pass
+                detail = str(
+                    parsed_args.get("query")
+                    or parsed_args.get("url")
+                    or parsed_args.get("expression")
+                    or parsed_args.get("target_tz")
+                    or str(parsed_args.get("text", ""))[:40]
+                    or ""
+                ).strip()
 
                 approval_status: str | None = None
                 is_mcp = document_ids is None and mcp.has_tool(fn_name)
@@ -289,30 +258,21 @@ async def generate_chat_sse(
 
                 llm_messages.append({"role": "tool", "tool_call_id": tc["id"], "content": tool_result})
 
-        if not "".join(chunks).strip():
-            raise RuntimeError("empty completion")
         outcome = "complete"
         await persist_assistant_reply()
-        final_trace = snapshot()
-        usage_payload = {
-            "usage": await anyio.to_thread.run_sync(db.get_user_usage, user_id),
-            "turn_usage": {
-                "prompt_tokens": tracer.prompt_tokens,
-                "completion_tokens": tracer.completion_tokens,
-                "cached_tokens": tracer.cached_tokens,
-                "total_tokens": tracer.prompt_tokens + tracer.completion_tokens,
-                "cost_cny": final_trace["cost_cny"],
-            },
-            "trace": final_trace,
-        }
-        yield f"data: {json.dumps(usage_payload, ensure_ascii=False)}\n\n"
+        yield await summary_frame()
         yield "data: [DONE]\n\n"
 
     except Exception as exc:
         outcome = "failed"
+        failure["finish_message"] = public_error(exc)
+        if isinstance(exc, IncompleteReply):
+            failure["finish_reason"] = exc.code
         logging.getLogger(__name__).warning("对话处理失败 (%s)", type(exc).__name__)
         await persist_assistant_reply()
-        yield f"data: {json.dumps({'error': public_error(exc)}, ensure_ascii=False)}\n\n"
+        if tracer.prompt_tokens or tracer.completion_tokens:
+            yield await summary_frame()
+        yield f"data: {json.dumps({'error': failure['finish_message']}, ensure_ascii=False)}\n\n"
         yield "data: [DONE]\n\n"
     finally:
         if pending_approval_id is not None:

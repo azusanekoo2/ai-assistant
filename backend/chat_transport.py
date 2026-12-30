@@ -7,12 +7,16 @@ import anyio
 from fastapi.responses import StreamingResponse
 from openai import APIConnectionError, APITimeoutError
 
+from completion_round import IncompleteReply
+
 logger = logging.getLogger(__name__)
 HEARTBEAT_SECONDS = 15
 
 
 def public_error(exc):
     """供应商异常原文可能包含凭证、请求内容或调试信息，不进入 SSE、Trace 或日志。"""
+    if isinstance(exc, IncompleteReply):
+        return str(exc)
     status = getattr(exc, "status_code", None)
     if status in (401, 403):
         return "对话服务鉴权失败，请检查模型密钥或访问权限"

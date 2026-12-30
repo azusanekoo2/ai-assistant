@@ -78,7 +78,7 @@ export default function MessageItem({ msg, located, onResolveApproval, onReadSou
       {finish && (
         <div role={finish === 'failed' ? 'alert' : 'status'}
           className={`mt-2 flex flex-wrap items-center gap-2 text-sm ${finish === 'failed' ? 'text-rose-300' : 'text-[#B4B4B4]'}`}>
-          <span>{finish === 'failed' ? msg.errorMessage || '这条回复未能完成' : '已停止生成'}</span>
+          <span>{finish === 'failed' ? msg.errorMessage || msg.trace?.finish_message || '这条回复未能完成' : '已停止生成'}</span>
           {promptId && onRestore && (
             <button type="button" onClick={() => onRestore(promptId)}
               className="text-xs text-[#ECECEC] underline underline-offset-2">重新编辑问题</button>

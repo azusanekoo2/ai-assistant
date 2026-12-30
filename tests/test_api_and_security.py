@@ -145,6 +145,7 @@ class TestBackendApiAndSecurity(unittest.TestCase):
                             SimpleNamespace(
                                 choices=[
                                     SimpleNamespace(
+                                        finish_reason="tool_calls",
                                         delta=SimpleNamespace(
                                             content=None,
                                             tool_calls=[
@@ -168,7 +169,7 @@ class TestBackendApiAndSecurity(unittest.TestCase):
                 return FakeStream(
                     [
                         SimpleNamespace(
-                            choices=[SimpleNamespace(delta=SimpleNamespace(content="总结回答", tool_calls=None))],
+                            choices=[SimpleNamespace(finish_reason="stop", delta=SimpleNamespace(content="总结回答", tool_calls=None))],
                             usage=None,
                         ),
                         SimpleNamespace(choices=[], usage=SimpleNamespace(prompt_tokens=150, completion_tokens=30)),

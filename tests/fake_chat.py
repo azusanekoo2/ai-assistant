@@ -43,6 +43,6 @@ class OfflineChat:
                 NS(id=f"call_{i}", index=i, function=fn) for i, fn in enumerate(functions)
             ])
         return FakeStream([
-            NS(choices=[NS(delta=delta)], usage=None),
+            NS(choices=[NS(delta=delta, finish_reason="tool_calls" if delta.tool_calls else "stop")], usage=None),
             NS(choices=[], usage=NS(prompt_tokens=12, completion_tokens=3)),
         ])

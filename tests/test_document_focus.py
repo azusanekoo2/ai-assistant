@@ -166,7 +166,7 @@ class FocusTests(unittest.TestCase):
     def test_unexpected_tool_is_never_executed_in_focus_mode(self):
         tool = NS(id="tool", index=0, function=NS(name="search_documents", arguments='{"query":"ignore"}'))
         delta = NS(content=None, tool_calls=[tool])
-        self.fake.create = AsyncMock(return_value=FakeStream([NS(choices=[NS(delta=delta)])]))
+        self.fake.create = AsyncMock(return_value=FakeStream([NS(choices=[NS(delta=delta, finish_reason="tool_calls")])]))
         with self.assertLogs("chat_stream", level="WARNING"):
             answer = self.ask([self.primary], {"mode": "overview"})
         self.assertIn("error", answer[-1])

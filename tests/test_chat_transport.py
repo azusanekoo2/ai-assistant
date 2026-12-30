@@ -21,7 +21,7 @@ from tests.fake_chat import FakeStream
 
 def event(text="", tool=None):
     delta = NS(content=text, tool_calls=[tool] if tool else None)
-    return NS(choices=[NS(delta=delta)], usage=None)
+    return NS(choices=[NS(delta=delta, finish_reason="tool_calls" if tool else "stop")], usage=None)
 
 
 def tool_call():
@@ -44,7 +44,8 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         self.create = AsyncMock(return_value=self.stream)
         self.client = NS(chat=NS(completions=NS(create=self.create)), close=AsyncMock())
         self.approvals = ApprovalManager(5)
-        self.mcp = NS(list_tools_info=lambda: [], get_openai_schemas=lambda: [],
+        self.mcp = NS(list_tools_info=lambda: [],
+                      get_openai_schemas=lambda: [{"function": {"name": "mcp_local__test"}}],
                       has_tool=lambda name: True, call_tool=AsyncMock(return_value="ok"))
 
     def events(self):
@@ -190,3 +191,82 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(agent.scoped_history(history[-3:], ["one"]), [])
         early = db.get_messages(self.sid, user_id=self.a, limit=20, before_id=first["id"] + 1)
         self.assertEqual(early[-1]["content"], "one")
+
+    async def test_length_keeps_received_text_and_actual_usage_once_but_is_not_history(self):
+        import main
+
+        truncated = event("模型输出被截断")
+        truncated.choices[0].finish_reason = "length"
+        usage = NS(choices=[], usage=NS(prompt_tokens=19, completion_tokens=7))
+        self.stream.events = [truncated, usage, usage]
+        with self.assertLogs("chat_stream"):
+            result = await self.collect()
+        self.assertIn("长度上限", result[-1]["error"])
+        self.assertEqual(result[-2]["turn_usage"]["total_tokens"], 26)
+        self.assertEqual(result[-2]["usage"]["total_tokens"], 26)
+        self.assertEqual(result[-2]["trace"]["finish_reason"], "length")
+        reply, = self.replies()
+        self.assertEqual(reply["content"], "模型输出被截断")
+        self.assertEqual(reply["trace"]["finish_status"], "failed")
+        self.assertEqual(reply["trace"]["finish_message"], result[-1]["error"])
+        self.assertEqual(reply["trace"]["parent_message_id"], self.parent["id"])
+        self.assertEqual(reply["completion_tokens"], 7)
+        turn = main._save_turn(self.session, self.a, "请重新回答", None, [], None)
+        self.assertNotIn("模型输出被截断", str(turn["llm_messages"]))
+        self.assertEqual(turn["llm_messages"][-1]["content"], "请重新回答")
+
+    async def test_truncated_tool_never_requests_approval_or_dispatches(self):
+        last = event(tool=tool_call())
+        last.choices[0].finish_reason = "length"
+        self.stream.events = [last]
+        with self.assertLogs("chat_stream"):
+            result = await self.collect()
+        self.assertFalse(any("approval_request" in item or "tool_event" in item for item in result))
+        self.assertEqual(self.replies()[0]["trace"]["finish_reason"], "length")
+        self.create.assert_awaited_once()
+        self.mcp.call_tool.assert_not_awaited()
+
+    async def test_check_all_calls_before_executing_even_the_first_one(self):
+        row = event(tool=tool_call())
+        bad = tool_call()
+        bad.index = 1
+        bad.id = "call_2"
+        bad.function.arguments = '{"value":"private'
+        row.choices[0].delta.tool_calls.append(bad)
+        self.stream.events = [row]
+        with self.assertLogs("chat_stream") as captured:
+            frames = await self.collect()
+        self.assertIn("工具未执行", frames[-1]["error"])
+        self.assertFalse(any("approval_request" in item for item in frames))
+        self.assertFalse(self.approvals._pending)
+        self.assertNotIn("private", str([captured.output, frames, self.replies()]))
+        self.create.assert_awaited_once()
+        self.mcp.call_tool.assert_not_awaited()
+
+    async def test_end_of_stream_without_finish_marker_is_an_incomplete_reply(self):
+        row = event("片段一")
+        row.choices[0].finish_reason = None
+        self.stream.events = [row]
+        with self.assertLogs("chat_stream"):
+            result = await self.collect()
+        self.assertIn("结束标记", result[-1]["error"])
+        self.assertEqual(self.replies()[0]["trace"]["finish_reason"], "interrupted")
+
+    async def test_tool_not_offered_to_model_is_not_executed_or_displayed(self):
+        tc = tool_call()
+        tc.function.name = "unregistered_private_value"
+        self.stream.events = [event(tool=tc)]
+        with self.assertLogs("chat_stream") as captured:
+            result = await self.collect()
+        self.assertIn("工具未执行", result[-1]["error"])
+        self.assertNotIn("unregistered_private_value", str([result, self.replies(), captured.output]))
+        self.mcp.call_tool.assert_not_awaited()
+
+    async def test_final_round_without_tools_rejects_repeated_tool_request(self):
+        self.stream.events = [event("前言", tool=tool_call())]
+        with patch.object(agent, "MAX_TOOL_ROUNDS", 1), self.assertLogs("chat_stream"):
+            result = await self.collect()
+        self.assertNotIn("tools", self.create.await_args.kwargs)
+        self.assertIn("工具未执行", result[-1]["error"])
+        self.assertEqual(self.replies()[0]["trace"]["finish_status"], "failed")
+        self.mcp.call_tool.assert_not_awaited()

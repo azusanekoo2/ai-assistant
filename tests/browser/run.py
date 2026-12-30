@@ -313,7 +313,8 @@ def main():
             verify_semantic(tab, embed, capture)
             with isolated("history") as page:
                 verify_history(page, base, register, capture)
-                verify_streaming(page, capture)
+            with isolated("streaming") as page:
+                verify_streaming(page, base, register, capture)
             with isolated("focus") as page:
                 verify_focus(page, base, register, embed, capture)
                 verify_images(page, capture)
