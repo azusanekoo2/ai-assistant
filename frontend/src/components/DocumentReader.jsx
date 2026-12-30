@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Bookmark, Check, FileText, Loader2, MessageSquare, MessagesSquare, Pencil, Trash2, X } from 'lucide-react'
 import { focusScope } from '../documentScope'
 import BookmarkEditor from './BookmarkEditor'
+import { PickPassage } from './PassagePicker'
 import ChunkNavigation from './ChunkNavigation'
 import CopyButton from './CopyButton'
 import RelatedConversations from './RelatedConversations'
@@ -217,6 +218,7 @@ export default function DocumentReader({
                         问这段
                       </button>
                     )}
+                    {!readOnly && <PickPassage item={{ doc_id: id, filename: doc.filename, chunk_index: chunk.chunk_index }} />}
                     {!readOnly && backendInfo.bookmarks && (
                       <BookmarkButton index={chunk.chunk_index} saved={result.bookmarks?.find((b) => b.chunk_index === chunk.chunk_index)}
                         onClick={() => setEditing(chunk.chunk_index)} />

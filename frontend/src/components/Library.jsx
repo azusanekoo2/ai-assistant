@@ -7,6 +7,7 @@ import { fileMeta, Highlight, iconButton, Modal, primary, SearchField, UploadBut
 import DocumentGroups from './DocumentGroups'
 import DocumentReader from './DocumentReader'
 import PassageSearch from './PassageSearch'
+import { PassagePicker, PickedBar } from './PassagePicker'
 
 const Bookmarks = lazy(() => import('./Bookmarks'))
 const DocumentComparison = lazy(() => import('./DocumentComparison'))
@@ -39,7 +40,11 @@ function LibraryRow({ doc, current, term, checked, disabled, onToggle, onOpen })
   )
 }
 
-export default function Library({ library, onApply, backendInfo }) {
+export default function Library(props) {
+  return <PassagePicker {...props}><LibraryView {...props} /></PassagePicker>
+}
+
+function LibraryView({ library, onApply, backendInfo }) {
   const { panel, documents, jobs, queue } = library
   const [search, setSearch] = useState('')
   const [passages, setPassages] = useState(false)
@@ -271,22 +276,24 @@ export default function Library({ library, onApply, backendInfo }) {
             )}
           </div>
         </div>
-        <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-[#383838] px-4 py-3 md:px-6 md:py-4">
-          <div className="min-w-0 text-xs text-[#B4B4B4]">
-            <div className="flex items-center gap-2">
-              <span className="font-medium text-[#ECECEC]">已选 {chosen.length} / {limit}</span>
-              {selection.length > 0 && <button type="button" onClick={() => { setGroupName(''); setSelection([]) }} className="underline underline-offset-2">清空</button>}
+        <PickedBar>
+          <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-[#383838] px-4 py-3 md:px-6 md:py-4">
+            <div className="min-w-0 text-xs text-[#B4B4B4]">
+              <div className="flex items-center gap-2">
+                <span className="font-medium text-[#ECECEC]">已选 {chosen.length} / {limit}</span>
+                {selection.length > 0 && <button type="button" onClick={() => { setGroupName(''); setSelection([]) }} className="underline underline-offset-2">清空</button>}
+              </div>
+              {backendInfo.documentComparison && canApply && chosen.length === 2 && (
+                <button type="button" onClick={() => setCompareIds(chosen.map((doc) => doc.id))}
+                  className="mt-1 inline-flex items-center gap-1.5 rounded-lg border border-[#555] px-2.5 py-1.5 text-[#ECECEC] hover:bg-white/10">
+                  <Columns2 className="h-3.5 w-3.5" />对比资料
+                </button>
+              )}
+              <p className="mt-1">限定时关闭联网和 MCP</p>
             </div>
-            {backendInfo.documentComparison && canApply && chosen.length === 2 && (
-              <button type="button" onClick={() => setCompareIds(chosen.map((doc) => doc.id))}
-                className="mt-1 inline-flex items-center gap-1.5 rounded-lg border border-[#555] px-2.5 py-1.5 text-[#ECECEC] hover:bg-white/10">
-                <Columns2 className="h-3.5 w-3.5" />对比资料
-              </button>
-            )}
-            <p className="mt-1">限定时关闭联网和 MCP</p>
-          </div>
-          <button type="button" className={`${primary} shrink-0`} disabled={library.locked || !canApply} onClick={() => onApply(chosen)}>用所选资料提问</button>
-        </footer>
+            <button type="button" className={`${primary} shrink-0`} disabled={library.locked || !canApply} onClick={() => onApply(chosen)}>用所选资料提问</button>
+          </footer>
+        </PickedBar>
       </div>
       {bookmarksOpen && (
         <Suspense fallback={null}>

@@ -102,9 +102,11 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
 
   const prompts = library.focus?.mode === 'chunk'
     ? ['解释这段原文的意思', '列出这一段里的数字和对应要求', '把这段文字改写成更简明的要点']
-    : library.scope.length
-      ? ['概括所选资料的要点，注明出处', '整理资料中的数字、日期和对应要求', '列出所选资料涵盖的主题']
-      : SAMPLE_PROMPTS
+    : library.focus?.mode === 'passages'
+      ? ['逐段列出主要要求和出处', '比较这些选段的共同点和差异', '整理选段里的数字、日期和对应要求']
+      : library.scope.length
+        ? ['概括所选资料的要点，注明出处', '整理资料中的数字、日期和对应要求', '列出所选资料涵盖的主题']
+        : SAMPLE_PROMPTS
   const suggest = (prompt) => {
     if (!library.scope.length) return handleSend(prompt)
     if (library.missing || input.trim()) return editor.current?.focus()

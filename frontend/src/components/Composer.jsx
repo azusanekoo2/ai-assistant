@@ -25,7 +25,8 @@ export default function Composer({
         {scope.length > 0 && (
           <div className="mb-1.5 flex min-w-0 items-center justify-between rounded-2xl bg-[#242424] px-2 text-xs">
             <button
-              type="button" title={scope.map((d) => d.filename).join('、')} onClick={() => library.open()}
+              type="button" title={focus?.mode === 'passages' ? '核对当前选段' : scope.map((d) => d.filename).join('、')}
+              onClick={focus?.mode === 'passages' && focusLimit ? library.reviewPassages : () => library.open()}
               className={`flex min-w-0 items-center gap-1.5 px-1.5 py-2 text-left ${missing ? 'text-amber-300' : 'text-[#DCDCDC]'}`}
             >
               <BookOpen className="h-3.5 w-3.5 shrink-0" />
@@ -61,7 +62,7 @@ export default function Composer({
           <textarea
             ref={editor} disabled={locked} rows={1} value={input} onKeyDown={handleKeyDown}
             onChange={(e) => setInput(e.target.value)}
-            aria-label="消息" placeholder={focus?.mode === 'chunk' ? '询问这段原文' : scope.length ? '向所选资料提问' : '给知识助手发消息'}
+            aria-label="消息" placeholder={focus?.mode === 'chunk' ? '询问这段原文' : focus?.mode === 'passages' ? '询问所选片段' : scope.length ? '向所选资料提问' : '给知识助手发消息'}
             className="max-h-36 min-h-8 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-sm text-[#ECECEC] placeholder-[#9B9B9B] focus:outline-none"
           />
           <button

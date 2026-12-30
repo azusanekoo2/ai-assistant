@@ -1,4 +1,5 @@
 import { authFetch, authJson, identitySignal, privateQuery } from './http.js'
+import { matchesPreview, passageRequest } from '../passageSelection.js'
 
 const PREFLIGHT_BYTES = 256 * 1024
 
@@ -114,6 +115,13 @@ export function fetchReferences(id, signal, offset = 0, limit = 5) {
   const params = new URLSearchParams({ limit, offset })
   return authJson(`/api/documents/${encodeURIComponent(id)}/references?${params}`, '核对引用记录失败',
     { signal, cache: 'no-store' })
+}
+
+export async function previewPassages(positions, signal) {
+  const result = await privateQuery('/api/documents/passages/preview', '无法核对选段',
+    passageRequest(positions), AbortSignal.any([signal, AbortSignal.timeout(15_000)]))
+  if (!matchesPreview(result, positions)) throw new Error('返回的原文范围不符，请重新核对')
+  return result
 }
 
 export function retrievePassages(query, ids, useSemantic, signal) {

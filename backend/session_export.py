@@ -60,6 +60,8 @@ def _sources(records):
             entry = {"type": "doc", "filename": _text(record.get("filename"))}
             if _number(record.get("chunk_index")):
                 entry["chunk_index"] = record["chunk_index"]
+            if record.get("match_mode") == "passages":
+                entry["source_number"] = len(result) + 1
             if record.get("sampled") is True:
                 entry["sampled"] = True
         else:
@@ -87,6 +89,8 @@ def _label(item):
         site = item.get("site")
         return (item["title"] or "网页") + (f" · {site}" if site else "")
     label = item["filename"] or "资料"
+    if "source_number" in item:
+        label = f"选段 {item['source_number']} · {label}"
     if "chunk_index" in item:
         label += f" · 片段 {item['chunk_index']}"
     if "chunk_indices" in item:

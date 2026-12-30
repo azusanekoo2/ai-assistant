@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Loader2, Search } from 'lucide-react'
 import { retrievePassages } from '../api/documents'
+import { PickPassage } from './PassagePicker'
 import { Highlight, SearchField } from './LibraryControls'
 
 const method = { keyword: '关键词', hybrid: '混合排序', semantic: '语义' }
@@ -141,16 +142,21 @@ export default function PassageSearch({
           const current = hit.doc_id === target.id && hit.chunk_index === target.chunk
           const name = byId.get(hit.doc_id)?.filename || hit.filename
           return (
-            <button type="button" key={`${hit.doc_id}-${hit.chunk_index}`}
-              aria-label={`打开 ${name} 片段 ${hit.chunk_index}`} aria-current={current}
-              className={`mb-1 block w-full rounded-xl px-3 py-3 text-left ${current ? 'bg-[#343434]' : 'hover:bg-[#2A2A2A]'}`}
-              onClick={() => onOpen(hitTarget(hit), true)}>
-              <span className="block truncate text-sm font-medium text-[#ECECEC]" title={name}>{name}</span>
-              <span className="mt-1 block text-xs text-[#B4B4B4]">片段 {hit.chunk_index} · {method[hit.match_mode]}</span>
-              <span className="mt-1.5 line-clamp-3 break-all text-xs leading-relaxed text-[#D4D4D4]">
-                <Highlight text={preview(hit)} term={hit.matched_terms} />
-              </span>
-            </button>
+            <div key={`${hit.doc_id}-${hit.chunk_index}`} className="relative">
+              <button type="button"
+                aria-label={`打开 ${name} 片段 ${hit.chunk_index}`} aria-current={current}
+                className={`mb-1 block w-full rounded-xl px-3 py-3 text-left ${current ? 'bg-[#343434]' : 'hover:bg-[#2A2A2A]'}`}
+                onClick={() => onOpen(hitTarget(hit), true)}>
+                <span className="block truncate pr-7 text-sm font-medium text-[#ECECEC]" title={name}>{name}</span>
+                <span className="mt-1 block text-xs text-[#B4B4B4]">片段 {hit.chunk_index} · {method[hit.match_mode]}</span>
+                <span className="mt-1.5 line-clamp-3 break-all text-xs leading-relaxed text-[#D4D4D4]">
+                  <Highlight text={preview(hit)} term={hit.matched_terms} />
+                </span>
+              </button>
+              <div className="absolute top-1.5 right-1.5">
+                <PickPassage item={{ ...hit, filename: name }} compact />
+              </div>
+            </div>
           )
         })}
       </div>

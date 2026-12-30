@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Bookmark, ChevronLeft, ChevronRight, Loader2, Pencil, RefreshCw, X } from 'lucide-react'
 import { BOOKMARK_LIMIT, searchBookmarks } from '../api/bookmarks'
 import BookmarkEditor from './BookmarkEditor'
+import { PickPassage, PickedBar } from './PassagePicker'
 import { Highlight, iconButton, Modal, SearchField } from './LibraryControls'
 
 function Entry({ item, term, onOpen, onEdit }) {
@@ -29,8 +30,11 @@ function Entry({ item, term, onOpen, onEdit }) {
       <blockquote className="max-h-28 overflow-auto border-l-2 border-[#5B5B5B] pl-3 text-sm leading-6 whitespace-pre-wrap text-[#C9C9C9] [overflow-wrap:anywhere]">
         <Highlight text={item.content} term={term} />
       </blockquote>
-      <button type="button" className="py-1 text-xs underline-offset-4 hover:underline"
-        onClick={() => onOpen(item)}>查看原文</button>
+      <div className="flex items-center justify-between">
+        <button type="button" className="py-1 text-xs underline-offset-4 hover:underline"
+          onClick={() => onOpen(item)}>查看原文</button>
+        <PickPassage item={item} />
+      </div>
     </article>
   )
 }
@@ -128,6 +132,7 @@ export default function Bookmarks({ identity, selection, missing, onClose, onCha
             <Entry key={item.id} item={item} term={query.trim()} onOpen={onOpen} onEdit={setEditing} />
           ))}
         </section>
+        <PickedBar />
         <footer className="flex shrink-0 items-center justify-between border-t border-[#383838] px-4 py-2 text-xs md:px-6">
           <span aria-live="polite" className="tabular-nums">
             {data && (data.total ? `${data.offset + 1}–${data.offset + data.bookmarks.length} / ${data.total} 条` : '0 条')}

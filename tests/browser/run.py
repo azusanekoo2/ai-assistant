@@ -34,6 +34,7 @@ from tests.browser.registration import verify_registration
 from tests.browser.passages import verify_passages
 from tests.browser.history import verify_history
 from tests.browser.groups import verify_groups
+from tests.browser.selected_passages import verify_selected_guards, verify_selected_passages
 from tests.browser.session_export import verify_export
 from tests.browser.sessions import verify_sessions
 from tests.browser.session_pages import verify_session_pages
@@ -296,7 +297,7 @@ def main():
         def isolated(name):
             # 每组流程使用独立的登录态。显式创建 context，便于模拟多个同账号标签页。
             own = browser.new_context(
-                viewport={"width": 1280, "height": 800}, has_touch=name in ("comparison", "bookmarks"),
+                viewport={"width": 1280, "height": 800}, has_touch=name in ("comparison", "bookmarks", "selected-passages"),
             )
             own.on("page", lambda page: page.on("pageerror", lambda err: errors.append(str(err))))
             own.set_default_timeout(7500)
@@ -331,6 +332,10 @@ def main():
                 verify_passages(page, base, register, embed, capture)
             with isolated("bookmarks") as page:
                 verify_bookmarks(page, base, register, embed, capture)
+            with isolated("selected-passages") as page:
+                verify_selected_passages(page, base, register, embed, capture)
+            with isolated("selected-guards") as page:
+                verify_selected_guards(page, base, register, embed, capture)
             with isolated("bookmark-errors") as page:
                 verify_bookmark_errors(page, base, register, embed, capture)
             with isolated("comparison") as page:

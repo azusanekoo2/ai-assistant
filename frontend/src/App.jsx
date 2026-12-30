@@ -30,6 +30,7 @@ export default function App() {
         embeddingConfigured: Boolean(health.embedding_configured),
         keywordImport: Boolean(health.keyword_import),
         passageSearch: Boolean(health.passage_search),
+        passageFocus: Boolean(health.passage_focus),
         documentGroups: Boolean(health.document_groups),
         bookmarks: Boolean(health.bookmarks),
         documentComparison: Boolean(health.document_comparison),

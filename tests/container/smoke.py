@@ -1,12 +1,10 @@
 """仅在隔离的本地验证容器内执行。标准库模拟兼容对话与向量服务，真实调用 SDK。"""
 
-import base64
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import secrets
-import struct
 import sys
 import threading
 import time
@@ -15,6 +13,8 @@ from urllib.request import Request, urlopen
 
 if os.environ.get("LOCAL_SMOKE_TEST") != "1" or os.environ.get("DB_PATH") != "/app/data/chat.db":
     raise SystemExit("仅供本地 smoke 容器使用")
+
+from offline_provider import OfflineProvider
 
 BASE = "http://127.0.0.1:8000"
 STATE = Path("/app/data/smoke-state.json")
@@ -49,71 +49,6 @@ def api(path, data=None, *, token=None, method=None, expected=200, upload=False,
         return None
 
 
-class EmbeddingServer(BaseHTTPRequestHandler):
-    calls = 0
-    chats = 0
-
-    def log_message(self, *args):
-        pass
-
-    def do_POST(self):
-        payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        if self.path == "/v1/chat/completions":
-            self.chat(payload)
-            return
-        assert self.path == "/v1/embeddings"
-        EmbeddingServer.calls += 1
-        vector = [0.25, 1.0]
-        if payload.get("encoding_format") == "base64":
-            vector = base64.b64encode(struct.pack("<ff", *vector)).decode()
-        body = json.dumps({
-            "object": "list", "model": payload["model"],
-            "data": [{"index": i, "object": "embedding", "embedding": vector}
-                     for i in range(len(payload["input"]))],
-            "usage": {"prompt_tokens": 10, "total_tokens": 10},
-        }).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def chat(self, payload):
-        EmbeddingServer.chats += 1
-        assert payload["stream"]
-        tools = {entry["function"]["name"] for entry in payload.get("tools", [])}
-        if payload["messages"][-1]["content"] == "limit-check":
-            delta, finish = {"content": "尚未完成的回复"}, "length"
-        elif not tools:
-            info = json.loads(payload["messages"][-1]["content"])
-            assert info["mode"] == "overview" and len(info["excerpts"]) == 12
-            assert all("unrelated" in s["content"] and s["sampled"] for s in info["excerpts"])
-            assert "tool_choice" not in payload
-            delta, finish = {"content": "概览完成。"}, "stop"
-        elif payload["messages"][-1]["role"] == "tool":
-            text = payload["messages"][-1]["content"]
-            assert "evidence" in text and "unrelated" not in text
-            delta, finish = {"content": "找到模拟依据。"}, "stop"
-        else:
-            assert tools == {"list_documents", "search_documents"}
-            delta = {"tool_calls": [{
-                "index": 0, "id": "call_1", "type": "function",
-                "function": {"name": "search_documents", "arguments": '{"query":"evidence"}'},
-            }]}
-            finish = "tool_calls"
-        common = {"id": "local", "object": "chat.completion.chunk", "model": "offline", "created": 1}
-        events = [
-            {**common, "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]},
-            {**common, "choices": [], "usage": {"prompt_tokens": 15, "completion_tokens": 3, "total_tokens": 18}},
-        ]
-        body = ("".join("data: " + json.dumps(e) + "\n\n" for e in events) + "data: [DONE]\n\n").encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-
 def check_rebuild(user, other):
     """只在本测试隔离进程内模拟旧配置。应用进程一直使用当前版本。"""
     import asyncio
@@ -122,7 +57,7 @@ def check_rebuild(user, other):
 
     owner = api("/api/auth/me", token=user)["user"]["id"]
     raw = b"revision-migration"
-    start = EmbeddingServer.calls
+    start = OfflineProvider.calls
     with patch.dict(os.environ, EMBEDDING_REVISION="previous"):
         old = asyncio.run(rag.ingest_document(owner, "revision.txt", raw))
     path = "/api/documents/" + old["id"]
@@ -133,19 +68,19 @@ def check_rebuild(user, other):
     api(path + "/semantic", confirm, token=user, expected=409)
     confirm["replace_existing"] = True
     api(path + "/semantic", confirm, token=other, expected=404)
-    assert EmbeddingServer.calls == start + 1
+    assert OfflineProvider.calls == start + 1
     updated = api(path + "/semantic", confirm, token=user)
     assert updated["id"] == old["id"]
     assert api(path + "/chunks", token=user)["document"]["index_compatible"]
     assert api("/api/documents", raw, token=user, upload=True)["id"] == old["id"]
-    assert EmbeddingServer.calls == start + 2
+    assert OfflineProvider.calls == start + 2
     api(path, token=user, method="DELETE")
 
 
 def check_upgrade(user, other):
     payload = b"unrelated " * 1600
     doc = api("/api/documents/keyword", payload, token=user, upload=True)
-    assert doc["index_mode"] == "keyword" and EmbeddingServer.calls == 1
+    assert doc["index_mode"] == "keyword" and OfflineProvider.calls == 1
     path = "/api/documents/" + doc["id"]
     plan = api(path + "/chunks", token=user)["semantic_upgrade"]
     assert plan["batches"] == 2
@@ -161,19 +96,19 @@ def check_upgrade(user, other):
             break
         time.sleep(.05)
     assert result["document"]["id"] == doc["id"]
-    assert result["document"]["index_mode"] == "hybrid" and EmbeddingServer.calls == 3
+    assert result["document"]["index_mode"] == "hybrid" and OfflineProvider.calls == 3
     assert api("/api/documents", payload, token=user, upload=True)["reused"]
-    assert EmbeddingServer.calls == 3
+    assert OfflineProvider.calls == 3
     return doc["id"]
 
 
 def check_chat(user, other, doc_id):
     req = {"message": "核对依据", "document_ids": [doc_id]}
     api("/api/chat", req, token=other, expected=404)
-    assert EmbeddingServer.chats == 0
+    assert OfflineProvider.chats == 0
     events = api("/api/chat", req, token=user)
     assert not any("error" in event for event in events)
-    assert EmbeddingServer.chats == 2 and EmbeddingServer.calls == 4
+    assert OfflineProvider.chats == 2 and OfflineProvider.calls == 4
     assert "".join(event.get("content", "") for event in events) == "找到模拟依据。"
     assert events[-1]["turn_usage"]["total_tokens"] == 36
     assert [hit["doc_id"] for e in events for hit in e.get("sources", [])] == [doc_id]
@@ -192,7 +127,7 @@ def check_chat(user, other, doc_id):
 
 
 def save_group(user, other, doc_id, upgraded):
-    initial = EmbeddingServer.calls
+    initial = OfflineProvider.calls
     data = {"name": "受控范围", "document_ids": [upgraded, doc_id]}
     item = api("/api/document-groups", data, token=user)
     path = "/api/document-groups/" + item["id"]
@@ -205,10 +140,10 @@ def save_group(user, other, doc_id, upgraded):
     result = api("/api/documents/retrieve", query, token=user)
     assert result["semantic"] == "not_requested" and [h["doc_id"] for h in result["hits"]] == [doc_id]
     api("/api/documents/retrieve", {**query, "use_semantic": True}, token=other, expected=404)
-    assert EmbeddingServer.calls == initial
+    assert OfflineProvider.calls == initial
     search = api("/api/documents/retrieve", {**query, "use_semantic": True}, token=user)
     assert search["semantic"] == "ready" and search["hits"][0]["doc_id"] == doc_id
-    assert EmbeddingServer.calls == initial + 1 and EmbeddingServer.chats == 3
+    assert OfflineProvider.calls == initial + 1 and OfflineProvider.chats == 3
     return item["id"]
 
 
@@ -224,7 +159,28 @@ def verify_group(user, group_id, doc_id, upgraded):
     api(path + "?revision=2", token=user, method="DELETE")
     assert api("/api/document-groups", token=user)["groups"] == []
     assert len(api("/api/documents", token=user)["documents"]) == 2
-    assert EmbeddingServer.calls == EmbeddingServer.chats == 0
+    assert OfflineProvider.calls == OfflineProvider.chats == 0
+
+
+
+def check_picked(user, other, doc_id, upgraded):
+    body = {"document_ids": [doc_id, upgraded], "document_focus": {"mode": "passages", "passages": [
+        {"doc_id": upgraded, "chunk_index": 8}, {"doc_id": doc_id, "chunk_index": 1},
+        {"doc_id": upgraded, "chunk_index": 3},
+    ]}}
+    path = "/api/documents/passages/preview"
+    api(path, body, token=other, expected=404)
+    info = api(path, body, token=user)
+    assert [r["chunk_index"] for r in info["sources"]] == [1, 3, 8]
+    assert "备注" not in json.dumps(info, ensure_ascii=False)
+    request = {**body, "message": "选段核对"}
+    api("/api/chat", request, token=other, expected=404)
+    assert OfflineProvider.chats == 4 and OfflineProvider.calls == 8
+    events = api("/api/chat", request, token=user)
+    assert info["sources"] == events[1]["sources"]
+    assert "".join(e.get("content", "") for e in events) == "选段核对完成。"
+    assert OfflineProvider.chats == 5 and OfflineProvider.calls == 8
+    return events[0]["session"]["id"]
 
 
 def verify():
@@ -245,9 +201,9 @@ def verify():
         user = api("/api/auth/register", state)["token"]
         other = api("/api/auth/register", {"username": "smoke_other", "password": secrets.token_urlsafe(16)})["token"]
         doc = api("/api/documents", b"evidence", token=user, upload=True)
-        assert not doc["reused"] and EmbeddingServer.calls == 1
+        assert not doc["reused"] and OfflineProvider.calls == 1
         copy = api("/api/documents", b"evidence", token=user, upload=True)
-        assert copy["reused"] and doc["id"] == copy["id"] and EmbeddingServer.calls == 1
+        assert copy["reused"] and doc["id"] == copy["id"] and OfflineProvider.calls == 1
         chunks = f"/api/documents/{doc['id']}/chunks"
         assert api(chunks, token=user)["chunks"][0]["content"] == "evidence"
         api(chunks, token=other, expected=404)
@@ -264,7 +220,7 @@ def verify():
         diff = api("/api/documents/compare", pair, token=user)
         assert diff["counts"]["changed"] == 1 and diff["counts"]["added"] == diff["right"]["chunk_count"] - 1
         assert diff["has_more"] and len(diff["rows"]) == 6 and diff["rows"][0]["left"]["content"] == "evidence"
-        assert EmbeddingServer.calls == 3 and EmbeddingServer.chats == 0
+        assert OfflineProvider.calls == 3 and OfflineProvider.chats == 0
         saved = {"doc_id": doc["id"], "chunk_index": 1, "note": "登录后核对的备注"}
         api("/api/bookmarks", saved, token=other, expected=404)
         mark = api("/api/bookmarks", saved, token=user)
@@ -278,11 +234,11 @@ def verify():
         events = api("/api/chat", overview, token=user)
         assert len(events[1]["sources"]) == 12 and events[1]["sources"][-1]["sampled"]
         assert "".join(e.get("content", "") for e in events) == "概览完成。"
-        assert EmbeddingServer.chats == 3 and EmbeddingServer.calls == 4
+        assert OfflineProvider.chats == 3 and OfflineProvider.calls == 4
         separate = api("/api/documents", b"evidence", token=other, upload=True)
-        assert not separate["reused"] and separate["id"] != doc["id"] and EmbeddingServer.calls == 5
+        assert not separate["reused"] and separate["id"] != doc["id"] and OfflineProvider.calls == 5
         assert api("/api/documents", b"evidence", token=other, upload=True)["id"] == separate["id"]
-        assert EmbeddingServer.calls == 5
+        assert OfflineProvider.calls == 5
         api("/api/documents/" + separate["id"], token=user, expected=404, method="DELETE")
         api("/api/documents/" + separate["id"], token=other, method="DELETE")
         assert api("/api/documents", token=other)["documents"] == []
@@ -303,15 +259,18 @@ def verify():
         limited = api("/api/chat", {"message": "limit-check"}, token=user)
         assert limited[-2]["trace"]["finish_reason"] == "length" and "长度上限" in limited[-1]["error"]
         assert limited[-2]["turn_usage"]["total_tokens"] == 18
-        assert EmbeddingServer.chats == 4 and EmbeddingServer.calls == 8
+        assert OfflineProvider.chats == 4 and OfflineProvider.calls == 8
+        assert api("/api/health")["passage_focus"]
+        state["picked"] = check_picked(user, other, doc["id"], upgraded)
         STATE.write_text(json.dumps({**state, "id": doc["id"], "upgraded": upgraded, "session": session}))
-        print("PASS image, static assets, MCP, JWT, real SDK embeddings, async upgrade, revision rebuild, scoped SSE, truncation, overview, ownership, search")
+        print("PASS image, static assets, MCP, JWT, real SDK embeddings, async upgrade, revision rebuild, scoped SSE, truncation, overview, ownership, search, exact passages")
     else:
         state = json.loads(STATE.read_text())
         doc_id = state.pop("id")
         upgraded = state.pop("upgraded")
         group_id = state.pop("group")
         session = state.pop("session")
+        picked = state.pop("picked")
         user = api("/api/auth/login", state)["token"]
         docs = api("/api/documents", token=user)["documents"]
         assert {d["id"] for d in docs} == {doc_id, upgraded}
@@ -333,19 +292,22 @@ def verify():
         assert marks["bookmarks"][0]["note"] not in json.dumps(cited, ensure_ascii=False)
         assert marks["bookmarks"][0]["content"] == "evidence"
         links = api("/api/documents/" + doc_id + "/references", token=user)
-        assert links["total"] == links["questions"] == links["answers"] == links["group_count"] == 1
+        assert links["total"] == links["questions"] == links["answers"] == 2 and links["group_count"] == 1
+        restored = api(f"/api/sessions/{picked}/messages?limit=2", token=user)["messages"]
+        assert restored[0]["document_scope"][1]["focus"] == {"mode": "passages", "chunk_indices": [3, 8]}
+        assert [s["chunk_index"] for s in restored[1]["sources"]] == [1, 3, 8]
         assert links["bookmark_count"] == links["note_count"] == links["bookmark_revision"] == 1
         verify_group(user, group_id, doc_id, upgraded)
-        target = links["sessions"][0]["last_message_id"]
+        target = next(r["last_message_id"] for r in links["sessions"] if r["id"] == session)
         located = api(f"/api/sessions/{session}/messages?around_id={target}&limit=1", token=user)
         assert located["messages"] == [messages[1]] and located["target_id"] == target
         copy = api("/api/documents", b"evidence", token=user, upload=True)
-        assert copy["reused"] and copy["id"] == doc_id and EmbeddingServer.calls == 0
-        assert EmbeddingServer.chats == 0
+        assert copy["reused"] and copy["id"] == doc_id and OfflineProvider.calls == 0
+        assert OfflineProvider.chats == 0
         print("PASS persistent documents, groups, private notes, pinned title, export, citation and trace after restart, zero new model requests")
 
 
-with ThreadingHTTPServer(("127.0.0.1", 9193), EmbeddingServer) as server:
+with ThreadingHTTPServer(("127.0.0.1", 9193), OfflineProvider) as server:
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:

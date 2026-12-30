@@ -11,6 +11,10 @@ cid="$(docker run --pull=never --rm --detach --network none \
     -e DEEPSEEK_MODEL=offline \
     "$image")"
 trap 'docker stop --time 10 "$cid" >/dev/null' EXIT
-docker exec -i "$cid" python - init < tests/container/smoke.py
+checks=/tmp/assistant-checks
+docker exec "$cid" mkdir -p "$checks"
+docker cp tests/container/offline_provider.py "$cid:$checks/offline_provider.py"
+docker cp tests/container/smoke.py "$cid:$checks/smoke.py"
+docker exec -e PYTHONPATH=/app "$cid" python "$checks/smoke.py" init
 docker restart --time 10 "$cid" >/dev/null
-docker exec -i "$cid" python - verify < tests/container/smoke.py
+docker exec -e PYTHONPATH=/app "$cid" python "$checks/smoke.py" verify

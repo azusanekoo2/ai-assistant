@@ -21,6 +21,8 @@ export default function SourcesCard({ sources, onRead }) {
   if (sources[0]?.match_mode === 'overview') {
     label = sources.some((s) => s.sampled)
       ? `抽取了 ${docCount} 个片段，未覆盖全文` : `已提供全部 ${docCount} 个原文片段`
+  } else if (sources[0]?.match_mode === 'passages') {
+    label = `已提供 ${docCount} 个手动选段`
   } else if (sources[0]?.match_mode === 'chunk') {
     label = '已提供指定原文片段'
   } else if (webCount > 0) {
@@ -96,7 +98,7 @@ export default function SourcesCard({ sources, onRead }) {
               >
                 <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[#9B9B9B]">
                   <span className="break-all font-medium text-[#ECECEC]">
-                    {src.filename}（片段 {src.chunk_index}）
+                    {src.match_mode === 'passages' && `选段 ${idx + 1} · `}{src.filename}（片段 {src.chunk_index}）
                   </span>
                   <span>
                     {sourceMatch(src)}

@@ -153,7 +153,8 @@ class SelectedPassages(FocusFixture):
         self.assertNotIn(self.primary, str(raw))
         self.assertEqual(raw["messages"][0]["document_scope"],
                          [{"filename": "长文.md", "chunk_indices": list(range(1, 13))}])
-        self.assertEqual(len(raw["messages"][1]["sources"]), 12)
+        self.assertEqual([s["source_number"] for s in raw["messages"][1]["sources"]], list(range(1, 13)))
+        self.assertIn("选段 12 · 长文.md · 片段 12", txt)
 
     def test_missing_or_ambiguous_legacy_positions_never_load_a_subset(self):
         ids = [self.primary]

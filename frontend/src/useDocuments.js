@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { deleteDocument, fetchLibrary, renameDocument } from './api/documents'
 import { currentScope, focusScope } from './documentScope'
+import { passageRequest, positionsFromScope, validPassageScope } from './passageSelection'
 import { createUploadQueue } from './uploadQueue'
 
 function lastScope(messages) {
@@ -18,10 +19,12 @@ export default function useDocuments({ documents: initialDocuments, pendingUploa
   const [removing, setRemoving] = useState(null)
   const [selected, setScope] = useState(() => lastScope(messages))
   const scope = currentScope(selected, documents)
-  const focus = scope[0]?.focus
-  const focusLimit = backendInfo.focusLimit
+  const picking = scope.some((d) => d.focus?.mode === 'passages')
+  const focus = picking ? passageRequest(positionsFromScope(scope)).document_focus : scope[0]?.focus
+  const focusLimit = picking && !backendInfo.passageFocus ? 0 : backendInfo.focusLimit
   const setFocus = (value) => setScope(focusScope(scope, value))
-  const missing = scope.some((d) => d.missing) || Boolean(focus && !focusLimit)
+  const missing = scope.some((d) => d.missing) || Boolean(focus && !focusLimit) ||
+    (picking && (!validPassageScope(scope, focusLimit) || scope.length > backendInfo.maxSelected))
   const revision = useRef(0)
   const deleted = useRef(new Set())
   const refreshController = useRef(null)
@@ -106,6 +109,7 @@ export default function useDocuments({ documents: initialDocuments, pendingUploa
   return {
     documents, jobs, queue, remove, refresh, refreshing, error, rename, identity,
     keywordOnly, setPreferKeyword,
+    reviewPassages: () => { setPanel({ reviewPassages: true }); refresh() },
     panel, open, close: () => setPanel(null), removing, confirmRemoval,
     scope, missing, focus, setFocus, focusLimit, setScope, restoreScope: (history) => setScope(lastScope(history)),
   }
