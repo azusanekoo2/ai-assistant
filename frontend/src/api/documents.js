@@ -112,3 +112,13 @@ export function fetchReferences(id, signal, offset = 0, limit = 5) {
   return authJson(`/api/documents/${encodeURIComponent(id)}/references?${params}`, '核对引用记录失败',
     { signal, cache: 'no-store' })
 }
+
+export function retrievePassages(query, ids, useSemantic, signal) {
+  return authJson('/api/documents/retrieve', '查找片段失败', {
+    method: 'POST',
+    signal: AbortSignal.any([identitySignal(signal), AbortSignal.timeout(90_000)]),
+    cache: 'no-store',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, document_ids: ids, use_semantic: useSemantic === true }),
+  })
+}

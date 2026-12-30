@@ -28,6 +28,7 @@ from tests.browser.duplicates import verify_duplicates
 from tests.browser.focus import verify_focus
 from tests.browser.markdown import verify_images
 from tests.browser.registration import verify_registration
+from tests.browser.passages import verify_passages
 from tests.browser.history import verify_history
 from tests.browser.streaming import verify_streaming
 from tests.browser.library import verify_library, verify_keyword, verify_semantic
@@ -317,6 +318,14 @@ def main():
                 verify_anchors(anchor_tab, base, register, capture)
             except Exception:
                 capture(anchor_tab, "failed-anchor")
+                raise
+            search_tab = browser.new_page(viewport={"width": 1280, "height": 800})
+            search_tab.on("pageerror", lambda err: errors.append(str(err)))
+            search_tab.set_default_timeout(7500)
+            try:
+                verify_passages(search_tab, base, register, embed, capture)
+            except Exception:
+                capture(search_tab, "failed-passages")
                 raise
             assert not errors, errors
         except Exception:

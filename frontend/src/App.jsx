@@ -29,6 +29,7 @@ export default function App() {
         focusLimit: health.max_focus_excerpts,
         embeddingConfigured: Boolean(health.embedding_configured),
         keywordImport: Boolean(health.keyword_import),
+        passageSearch: Boolean(health.passage_search),
         embeddingModel: health.embedding_model || '',
       })
     } catch {

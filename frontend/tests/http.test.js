@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { authFetch, setStoredToken, setUnauthorizedHandler, getStoredToken } from '../src/api/http.js'
-import { uploadDocument } from '../src/api/documents.js'
+import { retrievePassages, uploadDocument } from '../src/api/documents.js'
 
 const store = new Map()
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
@@ -129,4 +129,25 @@ test('keyword-only mode cannot fall back to a model endpoint on older servers', 
   const file = new File([new Uint8Array(256 * 1024)], 'local.md')
   await assert.rejects(uploadDocument(file, undefined, true), { status: 404 })
   assert.deepEqual(paths, ['/api/documents/keyword/preflight', '/api/documents/keyword'])
+})
+
+test('passage queries use private POST bodies and require explicit semantic consent', async () => {
+  setStoredToken('owner')
+  const sent = []
+  globalThis.fetch = async (path, options) => {
+    assert.equal(path, '/api/documents/retrieve')
+    assert.equal(options.method, 'POST')
+    assert.equal(options.headers.get('Authorization'), 'Bearer owner')
+    assert.equal(options.cache, 'no-store')
+    sent.push(JSON.parse(options.body))
+    return Response.json({ hits: [] })
+  }
+  await retrievePassages('内部编号', undefined)
+  await retrievePassages('内部编号', [], 'false')
+  await retrievePassages('内部编号', ['A'], true)
+  assert.deepEqual(sent, [
+    { query: '内部编号', use_semantic: false },
+    { query: '内部编号', document_ids: [], use_semantic: false },
+    { query: '内部编号', document_ids: ['A'], use_semantic: true },
+  ])
 })

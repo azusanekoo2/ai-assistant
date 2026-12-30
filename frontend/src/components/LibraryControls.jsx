@@ -91,12 +91,12 @@ export function RemoveDialog({ library }) {
   )
 }
 
-export function SearchField({ value, onChange, label }) {
+export function SearchField({ value, onChange, label, maxLength = 120, autoFocus = false }) {
   return (
     <div className="flex items-center gap-2 rounded-xl border border-[#383838] bg-[#262626] px-3 py-2.5 focus-within:border-[#757575]">
       <Search className="h-4 w-4 shrink-0 text-[#9B9B9B]" />
       <input
-        aria-label={label} placeholder={label} maxLength={120} type="text"
+        aria-label={label} placeholder={label} maxLength={maxLength} autoFocus={autoFocus} type="text"
         value={value} onChange={(e) => onChange(e.target.value)}
         className="w-full min-w-0 bg-transparent text-sm text-[#ECECEC] placeholder-[#9B9B9B] focus:outline-none"
       />
@@ -110,8 +110,9 @@ export function SearchField({ value, onChange, label }) {
 }
 
 export function Highlight({ text, term }) {
-  if (!term) return text
-  const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const terms = (Array.isArray(term) ? term : [term]).filter(Boolean)
+  if (!terms.length) return text
+  const escaped = terms.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
   return text.split(new RegExp(`(${escaped})`, 'gi')).map((part, i) => (
     i % 2 ? <mark key={i} className="rounded-sm bg-amber-300/20 text-amber-100">{part}</mark> : part
   ))
