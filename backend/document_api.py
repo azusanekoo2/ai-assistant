@@ -11,7 +11,8 @@ import auth
 import bookmark_store
 import db
 import document_comparison
-from document_focus import DocumentIds
+import document_focus
+from document_focus import DocumentIds, Passages
 import document_groups
 import document_store
 import rag
@@ -72,6 +73,28 @@ def owned_selection(user_id, document_ids):
     if not document_ids or len(docs) != len(document_ids):
         raise HTTPException(status_code=404, detail="所选资料不可用，请重新选择")
     return [{"id": doc["id"], "filename": doc["filename"]} for doc in docs]
+
+
+def checked_focus(user_id, ids, focus):
+    """预览和对话分别以当下的账号和原文为准。失效时不返回部分结果。"""
+    if not ids or (isinstance(focus, document_focus.Chunk) and len(ids) != 1):
+        raise HTTPException(status_code=400, detail="请选择资料，单段提问只能指定一份资料")
+    result = document_focus.read(user_id, ids, focus)
+    if result is None:
+        raise HTTPException(status_code=404, detail="所选资料或片段不可用，请重新选择")
+    return result
+
+
+class PassagePreview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    document_ids: DocumentIds
+    document_focus: Passages
+
+
+@router.post("/api/documents/passages/preview", summary="核对本人指定的多个片段，不创建对话或调用模型")
+def preview_passages(req: PassagePreview, current_user: dict = Depends(auth.get_current_user)):
+    scope, sources = checked_focus(current_user["id"], req.document_ids, req.document_focus)
+    return {"document_scope": scope, "sources": sources}
 
 
 class PassageQuery(BaseModel):

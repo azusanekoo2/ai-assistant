@@ -145,6 +145,7 @@ def health_check():
         "embedding_configured": rag.is_embedding_configured(),
         "keyword_import": True,
         "passage_search": True,
+        "passage_focus": True,
         "bookmarks": True,
         "document_groups": True,
         "document_comparison": True,
@@ -294,12 +295,10 @@ def _validate_turn(req, user_id):
     scope = []
     excerpts = None
     if req.document_focus is not None:
-        if not document_ids or (isinstance(req.document_focus, document_focus.Chunk) and len(document_ids) != 1):
-            raise HTTPException(status_code=400, detail="概览需选择资料，指定片段仅能选择一份资料")
-        result = document_focus.read(user_id, document_ids, req.document_focus)
-        if result is None:
-            raise HTTPException(status_code=404, detail="所选资料或片段不可用，请重新选择")
-        scope, excerpts = result
+        if isinstance(req.document_focus, document_focus.Passages):
+            # 新接口要求精确范围，旧版概览仍允许重复提交后去重。
+            document_ids = req.document_ids
+        scope, excerpts = document_api.checked_focus(user_id, document_ids, req.document_focus)
     elif document_ids is not None:
         scope = document_api.owned_selection(user_id, document_ids)
 
@@ -326,7 +325,7 @@ def _save_turn(session, user_id, user_message, document_ids, scope, excerpts):
     if excerpts:
         active_tools = []
         system_prompt = document_focus.SYSTEM_PROMPT
-        history = agent.scoped_history(history, document_ids, focus=scope[0]["focus"])
+        history = agent.scoped_history(history, document_ids, selections=scope)
     elif document_ids is not None:
         active_tools = RAG_TOOLS
         system_prompt = agent.SCOPED_SYSTEM_PROMPT

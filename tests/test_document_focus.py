@@ -44,7 +44,7 @@ class SamplingTests(unittest.TestCase):
                 focus.overview_indices(bad)
 
 
-class FocusTests(unittest.TestCase):
+class FocusFixture(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -87,6 +87,9 @@ class FocusTests(unittest.TestCase):
             self.assertTrue(res.text.endswith("data: [DONE]\n\n"))
             return [json.loads(s[6:]) for s in res.text.splitlines() if s.startswith("data: {")]
 
+
+
+class FocusTests(FocusFixture):
     def test_schema_rejects_untrusted_text_extra_fields_and_ambiguous_inputs(self):
         for spec in ({"mode": "overview", "content": "injected"}, {"mode": "chunk"},
                      {"mode": "other"}, {"mode": "chunk", "chunk_index": 1, "id": self.primary},

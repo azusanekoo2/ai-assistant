@@ -39,22 +39,42 @@ SCOPED_SYSTEM_PROMPT = (
 )
 
 
-def scoped_history(history: list[dict], document_ids: list[str], *, focus: dict | None = None) -> list[dict]:
+def _same_selection(scope, expected):
+    """文档和每份资料的选段都须一致，损坏或缺页的旧记录一律跳过。"""
+    if not isinstance(scope, list) or len(scope) != len(expected):
+        return False
+    if not all(isinstance(d, dict) and isinstance(d.get("id"), str) for d in scope):
+        return False
+    # 多段模式的引用序号取决于资料次序。其他模式按原有规则允许重排。
+    if any(isinstance(f, dict) and f.get("mode") == "passages" for f in expected.values()):
+        if [d["id"] for d in scope] != list(expected):
+            return False
+    return {d["id"]: d.get("focus") for d in scope} == expected
+
+
+def scoped_history(history: list[dict], document_ids: list[str], *, focus: dict | None = None,
+                   selections: list[dict] | None = None) -> list[dict]:
     """只向限定模式传递相同资料范围的历史问答，忽略截断后缺少提问的旧回复。"""
-    selected = set(document_ids)
+    expected = {key: focus for key in document_ids}
+    if selections is not None:
+        expected = {d["id"]: d.get("focus") for d in selections}
+        if set(expected) != set(document_ids):
+            return []
     matching = False
     accepted = set()
     output = []
     for msg in history:
         if msg["role"] == "user":
             scope = msg.get("document_scope", [])
-            matching = {d["id"] for d in scope} == selected and all(d.get("focus") == focus for d in scope)
-            if matching and msg.get("id") is not None:
-                accepted.add(msg["id"])
+            matching = _same_selection(scope, expected)
+            if matching:
+                if msg.get("id") is not None:
+                    accepted.add(msg["id"])
+                output.append(msg)
+            continue
         # 多标签页回答可能乱序到达。新回复按实际提问匹配，只有旧回复使用相邻关系。
         parent = (msg.get("trace") or {}).get("parent_message_id")
-        include = parent in accepted if parent is not None else matching
-        if include:
+        if (parent is None and matching) or (type(parent) is int and parent in accepted):
             output.append(msg)
     return output
 

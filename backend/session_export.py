@@ -32,6 +32,10 @@ def _scope(records):
         if isinstance(focus, dict):
             if focus.get("mode") == "chunk" and _number(focus.get("chunk_index")):
                 entry["chunk_index"] = focus["chunk_index"]
+            elif focus.get("mode") == "passages":
+                indices = focus.get("chunk_indices")
+                if isinstance(indices, list) and indices and all(_number(n) for n in indices):
+                    entry["chunk_indices"] = indices
             elif focus.get("mode") == "overview":
                 entry["overview"] = True
         result.append(entry)
@@ -85,6 +89,8 @@ def _label(item):
     label = item["filename"] or "资料"
     if "chunk_index" in item:
         label += f" · 片段 {item['chunk_index']}"
+    if "chunk_indices" in item:
+        label += " · 片段 " + "、".join(str(n) for n in item["chunk_indices"])
     if item.get("overview"):
         label += " · 资料概览"
     if item.get("sampled"):
