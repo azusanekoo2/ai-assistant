@@ -6,6 +6,7 @@ import os
 from unittest.mock import patch
 
 from tests.semantic_fixtures import SemanticCase
+import bookmark_store
 import db
 import document_groups
 import document_store
@@ -76,6 +77,7 @@ class RebuildTests(SemanticCase):
 
     def test_preserve_groups_chunks_references_and_reuse_repeated_file_after_rebuild(self):
         group = document_groups.create_group(self.a, "交班", [self.doc_id])
+        saved_note = bookmark_store.create(self.a, self.doc_id, 1, "重建后保留此备注")
         session = db.create_session(self.a)["id"]
         db.add_message(session, "assistant", "见旧版", user_id=self.a,
                        sources=[{"doc_id": self.doc_id, "chunk_index": 1, "filename": "old.md"}])
@@ -103,6 +105,7 @@ class RebuildTests(SemanticCase):
                 self.assertEqual(old[key], new[key])
             self.assertNotEqual(old["embedding"], new["embedding"])
             self.assertEqual(len(new["embedding"]), 12)
+        self.assertEqual(bookmark_store.locate(self.a, self.doc_id, 1), {**saved_note, "filename": "交班.md"})
         self.assertEqual(document_groups.get_group(self.a, group["id"])["documents"],
                          [{"id": self.doc_id, "filename": "交班.md"}])
         self.assertEqual(db.get_messages(session, user_id=self.a), messages)

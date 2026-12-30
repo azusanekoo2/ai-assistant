@@ -5,7 +5,8 @@ from pathlib import Path
 import uuid
 
 from vector_data import StagedVectors, vector_blobs
-from storage import get_conn, now_iso
+from storage import get_conn, now_iso, scope_clause
+import bookmark_store
 import upload_index
 
 # ==================== 知识库文档与向量切片 CRUD（按 user_id 严格隔离） ====================
@@ -94,9 +95,17 @@ def delete_document(
     doc_id: str,
     user_id: str,
     db_path: Path | None = None,
+    *,
+    bookmark_revision: int | None = None,
 ) -> bool:
-    """删除指定用户的文档（外键级联自动清空 doc_chunks 中对应的切片与向量）。"""
+    """删除本人文档及其片段。有收藏时只接受已核对的最新版本。"""
     with get_conn(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        state = bookmark_store.summary(conn, user_id, doc_id)
+        if state is None:
+            return False
+        if (state or bookmark_revision is not None) and bookmark_revision != state.get("bookmark_revision"):
+            raise bookmark_store.BookmarkConflict("文档收藏已变化，请刷新并确认是否同时删除收藏与备注")
         # 阶段 3 旧表可能没有声明外键，显式按所有权清理，和文档删除同事务。
         conn.execute(
             "DELETE FROM doc_chunks WHERE doc_id IN (SELECT id FROM documents WHERE id = ? AND user_id = ?)",
@@ -237,8 +246,10 @@ def read_chunks(user_id, doc_id, *, endpoint, model, page=1, size=6, query="", d
             "SELECT c.chunk_index, c.content " + where + " ORDER BY c.chunk_index LIMIT ? OFFSET ?",
             (*params, size, (page - 1) * size),
         )
+        chunks = [dict(r) for r in rows]
         return {
-            "document": doc, "chunks": [dict(r) for r in rows],
+            "document": doc, "chunks": chunks,
+            "bookmarks": bookmark_store.markers(conn, user_id, doc_id, [r["chunk_index"] for r in chunks]),
             "total": total, "page": page, "size": size,
         }
 
@@ -263,15 +274,6 @@ def rename_document(user_id, doc_id, filename, db_path=None):
             "UPDATE documents SET filename = ? WHERE user_id = ? AND id = ?", (filename, user_id, doc_id)
         )
         return {"id": doc_id, "filename": filename}
-
-
-def scope_clause(document_ids):
-    """仅供使用 d 别名的查询追加参数化范围。空选择绝不隐式扩大为全库。"""
-    if document_ids is None:
-        return ""
-    if not document_ids:
-        return " AND 0"
-    return " AND d.id IN (" + ",".join("?" for _ in document_ids) + ")"
 
 
 def has_documents(user_id, db_path=None):

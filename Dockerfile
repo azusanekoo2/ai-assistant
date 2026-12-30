@@ -32,6 +32,7 @@ RUN pip install --no-cache-dir --default-timeout=120 --retries 5 -i ${PIP_INDEX_
 
 # 仅拷贝后端源码文件，严防把本地 .env 或本地 chat.db 打进镜像
 COPY backend/agent.py backend/api_privacy.py backend/approval.py backend/auth.py \
+     backend/bookmark_api.py backend/bookmark_store.py \
      backend/builtin_mcp_server.py backend/chat_stream.py backend/chat_transport.py backend/completion_round.py backend/db.py \
      backend/document_api.py backend/document_comparison.py backend/document_focus.py backend/document_groups.py backend/document_store.py backend/main.py \
      backend/mcp_bridge.py backend/rag.py backend/retrieval.py \

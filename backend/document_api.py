@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 import auth
+import bookmark_store
 import db
 import document_comparison
 from document_focus import DocumentIds
@@ -221,8 +222,13 @@ def upload_status(upload_id: str, current_user: dict = Depends(auth.get_current_
 def delete_document(
     doc_id: str,
     current_user: dict = Depends(auth.get_current_user),
+    bookmark_revision: int | None = Query(default=None, ge=1),
 ):
-    if not db.delete_document(doc_id=doc_id, user_id=current_user["id"]):
+    try:
+        deleted = db.delete_document(doc_id=doc_id, user_id=current_user["id"], bookmark_revision=bookmark_revision)
+    except bookmark_store.BookmarkConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    if not deleted:
         raise HTTPException(status_code=404, detail="文档不存在或已被删除")
     return {"deleted": True, "id": doc_id}
 

@@ -20,6 +20,7 @@ import agent
 from api_privacy import PrivateResponses, validation_details
 from approval import approval_manager
 import auth
+import bookmark_api
 import chat_stream
 from chat_transport import ChatResponse, close_safely
 import db
@@ -144,6 +145,7 @@ def health_check():
         "embedding_configured": rag.is_embedding_configured(),
         "keyword_import": True,
         "passage_search": True,
+        "bookmarks": True,
         "document_groups": True,
         "document_comparison": True,
         "session_management": True,
@@ -228,6 +230,7 @@ def get_me(current_user: dict = Depends(auth.get_current_user)):
 
 app.include_router(session_api.router)
 app.include_router(document_api.router)
+app.include_router(bookmark_api.router)
 
 
 # ==================== MCP 目录与网页审批接口 ====================

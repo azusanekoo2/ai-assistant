@@ -42,3 +42,12 @@ def get_conn(db_path: Path | None = None) -> Iterator[sqlite3.Connection]:
         raise
     finally:
         conn.close()
+
+
+def scope_clause(document_ids):
+    """仅供使用 d 别名的查询追加参数化范围。空选择绝不隐式扩大为全库。"""
+    if document_ids is None:
+        return ""
+    if not document_ids:
+        return " AND 0"
+    return " AND d.id IN (" + ",".join("?" for _ in document_ids) + ")"

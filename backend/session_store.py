@@ -6,6 +6,7 @@ from pathlib import Path
 import sqlite3
 import uuid
 
+import bookmark_store
 from storage import get_conn, now_iso as _now_iso
 
 # ==================== 会话与消息 CRUD（按 user_id 严格隔离） ====================
@@ -403,9 +404,8 @@ def document_references(user_id, doc_id, *, limit=5, offset=0, db_path=None):
     """统计明确指向文档的提问和回答，同一条回答的多个片段只计一次。"""
     with get_conn(db_path) as conn:
         conn.execute("BEGIN")
-        if not conn.execute(
-            "SELECT 1 FROM documents WHERE user_id = ? AND id = ?", (user_id, doc_id),
-        ).fetchone():
+        bookmarks = bookmark_store.summary(conn, user_id, doc_id)
+        if bookmarks is None:
             return None
         memberships = conn.execute(
             "SELECT COUNT(*) FROM document_group_members WHERE user_id = ? AND doc_id = ?",
@@ -443,6 +443,7 @@ def document_references(user_id, doc_id, *, limit=5, offset=0, db_path=None):
                 entry.update(last_message_id=row["message_id"], last_used_at=row["created_at"])
     ordered = sorted(sessions.values(), key=lambda entry: -entry["last_message_id"])
     return {
+        **bookmarks,
         **({"group_count": memberships} if memberships else {}),
         "sessions": ordered[offset:offset + limit],
         "total": len(ordered), "has_more": offset + limit < len(ordered),

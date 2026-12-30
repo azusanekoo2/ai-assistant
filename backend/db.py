@@ -13,6 +13,7 @@ from session_store import (
     list_sessions, message_page, search_sessions,
 )
 from storage import DEFAULT_DB_PATH, get_conn, get_db_path, now_iso as _now_iso
+import bookmark_store
 import document_groups
 import upload_index
 
@@ -77,6 +78,7 @@ def init_db(db_path: Path | None = None) -> None:
                 embedding_model TEXT NOT NULL,
                 embedding_space TEXT,
                 index_revision INTEGER NOT NULL DEFAULT 1,
+                bookmark_revision INTEGER NOT NULL DEFAULT 0,
                 index_mode TEXT NOT NULL DEFAULT 'hybrid' CHECK(index_mode IN ('keyword', 'hybrid')),
                 created_at TEXT NOT NULL,
                 FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -117,6 +119,9 @@ def init_db(db_path: Path | None = None) -> None:
         if "index_revision" not in doc_cols:
             conn.execute("ALTER TABLE documents ADD COLUMN index_revision INTEGER NOT NULL DEFAULT 1")
 
+        if "bookmark_revision" not in doc_cols:
+            conn.execute("ALTER TABLE documents ADD COLUMN bookmark_revision INTEGER NOT NULL DEFAULT 0")
+
         if "index_mode" not in doc_cols:
             conn.execute("ALTER TABLE documents ADD COLUMN index_mode TEXT NOT NULL DEFAULT 'hybrid'")
 
@@ -145,6 +150,7 @@ def init_db(db_path: Path | None = None) -> None:
         )
         # 资料组同时建立文档所有者的联合唯一索引，兼容旧库、无需重建原表。
         document_groups.initialize(conn)
+        bookmark_store.initialize(conn)
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_chunks_doc_position ON doc_chunks(doc_id, chunk_index)"
         )

@@ -72,6 +72,7 @@ def snapshot(path, records):
 
 
 async def exercise(folder, commit):
+    import bookmark_store
     import db
     import document_store
     import rag
@@ -106,6 +107,10 @@ async def exercise(folder, commit):
             assert db.get_messages(sid, user_id=user, db_path=path)[-1]["sources"][0]["doc_id"] == key
             assert document_store.read_chunks(other, key, endpoint=endpoint, model=model, db_path=path) is None
             doc = document_store.read_chunks(user, key, endpoint=endpoint, model=model, db_path=path)["document"]
+            note = bookmark_store.create(user, key, 1, f"旧资料备注 {i}", db_path=path)
+            assert bookmark_store.locate(user, key, 1, db_path=path) == note
+            assert bookmark_store.search(other, query=note["note"], db_path=path)["total"] == 0
+            assert session_store.document_references(user, key, db_path=path)["note_count"] == 1
             groups = document_store.duplicate_groups(user, path)["groups"]
             if commit == DEDUP:
                 assert doc["index_compatible"] and row["copy"] == key and groups == []
@@ -124,9 +129,13 @@ async def exercise(folder, commit):
                 hits = await rag.hybrid_search(user, "AX-928", db_path=path)
                 assert hits and all(h["match_mode"] == "keyword" for h in hits)
         embed.assert_not_awaited()
+    db.init_db(path)
+    for i, row in enumerate(records):
+        notes = bookmark_store.search(row["user"], db_path=path)
+        assert [n["note"] for n in notes["bookmarks"]] == [f"旧资料备注 {i}"]
     assert before == snapshot(path, records)
     assert before == snapshot(original, records) == snapshot(saved, records)
-    print(f"PASS {commit[:7]}: 2 owners, backup + restore, old columns and vectors identical, references, "
+    print(f"PASS {commit[:7]}: 2 owners, backup + restore, old columns and vectors identical, references, private notes, "
           f"ownership and {'lease + reuse' if commit == DEDUP else 'duplicates + keyword fallback'}, 0 embeddings")
 
 
