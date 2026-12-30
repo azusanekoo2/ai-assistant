@@ -65,7 +65,7 @@ function Filename({ doc, library, related, onRelated }) {
   )
 }
 
-export default function DocumentReader({ id, anchor, term, library, onApply, backendInfo, detail }) {
+export default function DocumentReader({ id, anchor, term, library, onApply, backendInfo, detail, readOnly = false }) {
   const [related, setRelated] = useState(false)
   const [query, setQuery] = useState('')
   const [focus, setFocus] = useState(anchor)
@@ -77,7 +77,7 @@ export default function DocumentReader({ id, anchor, term, library, onApply, bac
   const scroll = useRef(null)
   const target = useRef(null)
   const local = library.documents.find((d) => d.id === id)
-  const doc = local || result?.document
+  const doc = readOnly ? result?.document : local || result?.document
   const plan = result?.semantic_rebuild || result?.semantic_upgrade
   const pages = Math.max(1, Math.ceil((result?.total || 0) / PAGE_SIZE))
   const clean = query.trim()
@@ -142,19 +142,23 @@ export default function DocumentReader({ id, anchor, term, library, onApply, bac
     <div className="flex min-h-0 flex-1 flex-col" aria-label="文档预览">
       {doc && (
         <div className="shrink-0 px-4 pt-3 pb-2 md:px-6 md:pt-4">
-          <Filename doc={doc} library={library} related={related} onRelated={() => setRelated((v) => !v)} />
+          {readOnly ? (
+            <h3 className="truncate text-[15px] font-semibold" title={doc.filename}>{doc.filename}</h3>
+          ) : (
+            <Filename doc={doc} library={library} related={related} onRelated={() => setRelated((v) => !v)} />
+          )}
           <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-[#B4B4B4]">
             <span>{fileMeta(doc)} · {new Date(doc.created_at).toLocaleDateString('zh-CN')}</span>
-            <button type="button" disabled={library.locked || busy} className="flex items-center gap-1.5 rounded-full bg-[#363636] px-3 py-1.5 text-[#ECECEC] hover:bg-[#424242] disabled:opacity-50" onClick={() => onApply([doc])}>
+            {!readOnly && <button type="button" disabled={library.locked || busy} className="flex items-center gap-1.5 rounded-full bg-[#363636] px-3 py-1.5 text-[#ECECEC] hover:bg-[#424242] disabled:opacity-50" onClick={() => onApply([doc])}>
               <MessageSquare className="h-3.5 w-3.5" />仅问这份
-            </button>
+            </button>}
           </div>
-          {!related && result && result.document.index_mode !== 'keyword' && (!result.document.index_compatible || !backendInfo.embeddingConfigured) && (
+          {!readOnly && !related && result && result.document.index_mode !== 'keyword' && (!result.document.index_compatible || !backendInfo.embeddingConfigured) && (
             <p className="mt-2 text-xs leading-relaxed text-amber-200">
               {!result.document.index_compatible ? '向量来源不兼容或无法确认，当前使用关键词检索。' : '未配置向量服务，当前使用关键词检索。'}
             </p>
           )}
-          {!related && !error && !busy && plan && (
+          {!readOnly && !related && !error && !busy && plan && (
             <SemanticUpgrade key={plan.plan_id} doc={doc} plan={plan} library={library}
               refresh={() => setRetry((n) => n + 1)} />
           )}
@@ -177,7 +181,7 @@ export default function DocumentReader({ id, anchor, term, library, onApply, bac
                   <span>片段 {chunk.chunk_index}</span>
                   <div className="flex items-center gap-2">
                     {clean && <button type="button" className="text-[#DCDCDC] hover:underline" onClick={() => showContext(chunk.chunk_index)}>查看上下文</button>}
-                    {backendInfo.focusLimit && (
+                    {!readOnly && backendInfo.focusLimit && (
                       <button type="button" disabled={library.locked} aria-label={`询问片段 ${chunk.chunk_index}`}
                         className="rounded-full px-1.5 py-1 text-[#DCDCDC] hover:bg-white/10 disabled:opacity-50"
                         onClick={() => onApply(focusScope([doc], { mode: 'chunk', chunk_index: chunk.chunk_index }))}>

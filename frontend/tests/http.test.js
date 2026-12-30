@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { authFetch, authJson, setStoredToken, setUnauthorizedHandler, getStoredToken } from '../src/api/http.js'
 import { fetchSessions } from '../src/api/chat.js'
-import { readChunks, retrievePassages, searchDocuments, upgradeDocument, uploadDocument } from '../src/api/documents.js'
+import {
+  compareDocuments, readChunks, retrievePassages, searchDocuments, upgradeDocument, uploadDocument,
+} from '../src/api/documents.js'
 
 const store = new Map()
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
@@ -215,4 +217,26 @@ test('private search sends no search words in URLs even if the backend does not 
     ['/api/documents/search', { query: term, offset: 40 }],
     ['/api/documents/doc%2Fid/chunks', { query: term, page: 2, size: 6 }],
   ])
+})
+
+test('a late comparison page cannot appear under a new identity', async () => {
+  setStoredToken('first-account')
+  const pending = Promise.withResolvers()
+  const received = Promise.withResolvers()
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, '/api/documents/compare')
+    assert.equal(options.method, 'POST')
+    assert.equal(options.headers.get('Authorization'), 'Bearer first-account')
+    assert.equal(options.cache, 'no-store')
+    assert.deepEqual(JSON.parse(options.body), {
+      document_ids: ['version-a', 'version-b'], include_equal: true, offset: 6, limit: 6,
+    })
+    return { ok: true, json() { received.resolve(options.signal); return pending.promise } }
+  }
+  const request = compareDocuments(['version-a', 'version-b'], { offset: 6, includeEqual: true })
+  const signal = await received.promise
+  setStoredToken('second-account')
+  assert.ok(signal.aborted)
+  pending.resolve({ rows: [{ left: { content: 'first account only' } }] })
+  await assert.rejects(request, { name: 'AbortError' })
 })

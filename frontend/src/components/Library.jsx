@@ -1,5 +1,5 @@
-import { Fragment, useCallback, useEffect, useState } from 'react'
-import { ArrowLeft, BookOpen, Check, Files, FileText, Folders, Loader2, TextSearch, Upload, X } from 'lucide-react'
+import { Fragment, lazy, Suspense, useCallback, useEffect, useState } from 'react'
+import { ArrowLeft, BookOpen, Check, Columns2, Files, FileText, Folders, Loader2, TextSearch, Upload, X } from 'lucide-react'
 import useDuplicateReview from '../useDuplicateReview'
 import { searchDocuments } from '../api/documents'
 import { UploadItem } from './DocumentSection'
@@ -7,6 +7,8 @@ import { fileMeta, Highlight, iconButton, Modal, primary, SearchField, UploadBut
 import DocumentGroups from './DocumentGroups'
 import DocumentReader from './DocumentReader'
 import PassageSearch from './PassageSearch'
+
+const DocumentComparison = lazy(() => import('./DocumentComparison'))
 
 function useSearch(term, documents) {
   const [results, setResults] = useState([])
@@ -88,6 +90,7 @@ export default function Library({ library, onApply, backendInfo }) {
   const [detail, setDetail] = useState(Boolean(panel.id))
   const [selection, setSelection] = useState(() => library.scope.map((d) => d.id))
   const [groupsOpen, setGroupsOpen] = useState(false)
+  const [compareIds, setCompareIds] = useState(null)
   const [groupName, setGroupName] = useState('')
   const [drag, setDrag] = useState(false)
   useEffect(() => {
@@ -302,11 +305,22 @@ export default function Library({ library, onApply, backendInfo }) {
               <span className="font-medium text-[#ECECEC]">已选 {chosen.length} / {limit}</span>
               {selection.length > 0 && <button type="button" onClick={() => { setGroupName(''); setSelection([]) }} className="underline underline-offset-2">清空</button>}
             </div>
+            {backendInfo.documentComparison && canApply && chosen.length === 2 && (
+              <button type="button" onClick={() => setCompareIds(chosen.map((doc) => doc.id))}
+                className="mt-1 inline-flex items-center gap-1.5 rounded-lg border border-[#555] px-2.5 py-1.5 text-[#ECECEC] hover:bg-white/10">
+                <Columns2 className="h-3.5 w-3.5" />对比资料
+              </button>
+            )}
             <p className="mt-1">限定时关闭联网和 MCP</p>
           </div>
           <button type="button" className={`${primary} shrink-0`} disabled={library.locked || !canApply} onClick={() => onApply(chosen)}>用所选资料提问</button>
         </footer>
       </div>
+      {compareIds && (
+        <Suspense fallback={null}>
+          <DocumentComparison ids={compareIds} library={library} onClose={() => setCompareIds(null)} />
+        </Suspense>
+      )}
       {groupsOpen && (
         <DocumentGroups current={chosen} canSave={canApply} refreshLibrary={library.refresh}
           onSelect={applyGroup} onClose={() => setGroupsOpen(false)} />

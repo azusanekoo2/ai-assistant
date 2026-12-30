@@ -120,3 +120,11 @@ export function retrievePassages(query, ids, useSemantic, signal) {
     { query, document_ids: ids, use_semantic: useSemantic === true },
     AbortSignal.any([identitySignal(signal), AbortSignal.timeout(90_000)]))
 }
+
+export const COMPARISON_PAGE_SIZE = 6
+
+export function compareDocuments(ids, { offset, includeEqual }, signal) {
+  return privateQuery('/api/documents/compare', '对比资料失败',
+    { document_ids: ids, include_equal: includeEqual, offset, limit: COMPARISON_PAGE_SIZE },
+    AbortSignal.any([identitySignal(signal), AbortSignal.timeout(30_000)]))
+}

@@ -259,6 +259,12 @@ def verify():
         api("/api/documents/" + alternate["id"], token=user, method="DELETE")
         assert api("/api/documents/duplicates", token=user)["groups"] == []
         upgraded = check_upgrade(user, other)
+        pair = {"document_ids": [doc["id"], upgraded]}
+        api("/api/documents/compare", pair, token=other, expected=404)
+        diff = api("/api/documents/compare", pair, token=user)
+        assert diff["counts"]["changed"] == 1 and diff["counts"]["added"] == diff["right"]["chunk_count"] - 1
+        assert diff["has_more"] and len(diff["rows"]) == 6 and diff["rows"][0]["left"]["content"] == "evidence"
+        assert EmbeddingServer.calls == 3 and EmbeddingServer.chats == 0
         session = check_chat(user, other, doc["id"])
         overview = {"message": "请概括", "document_ids": [upgraded], "document_focus": {"mode": "overview"}}
         events = api("/api/chat", overview, token=user)

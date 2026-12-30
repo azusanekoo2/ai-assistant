@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 
 from tests.fake_chat import OfflineChat
 from tests.browser.anchors import verify_anchors
+from tests.browser.comparison import verify_comparison
 from tests.browser.duplicates import verify_duplicates
 from tests.browser.focus import verify_focus
 from tests.browser.markdown import verify_images
@@ -291,7 +292,9 @@ def main():
         @contextmanager
         def isolated(name):
             # 每组流程使用独立的登录态。显式创建 context，便于模拟多个同账号标签页。
-            own = browser.new_context(viewport={"width": 1280, "height": 800})
+            own = browser.new_context(
+                viewport={"width": 1280, "height": 800}, has_touch=name == "comparison",
+            )
             own.on("page", lambda page: page.on("pageerror", lambda err: errors.append(str(err))))
             own.set_default_timeout(7500)
             page = own.new_page()
@@ -323,6 +326,8 @@ def main():
                 verify_anchors(page, base, register, capture)
             with isolated("passages") as page:
                 verify_passages(page, base, register, embed, capture)
+            with isolated("comparison") as page:
+                verify_comparison(page, base, register, embed, capture)
             with isolated("rebuild") as page:
                 verify_rebuild(page, base, register, embed, capture)
             with isolated("sessions") as page:
