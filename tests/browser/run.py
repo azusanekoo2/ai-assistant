@@ -36,6 +36,7 @@ from tests.browser.history import verify_history
 from tests.browser.groups import verify_groups
 from tests.browser.session_export import verify_export
 from tests.browser.sessions import verify_sessions
+from tests.browser.session_pages import verify_session_pages
 from tests.browser.streaming import verify_streaming
 from tests.browser.library import verify_library, verify_keyword, verify_semantic
 
@@ -338,6 +339,8 @@ def main():
                 verify_rebuild(page, base, register, embed, capture)
             with isolated("sessions") as page:
                 verify_sessions(page, base, register, capture)
+            with isolated("session-pages") as page:
+                verify_session_pages(page, base, register, capture)
             with isolated("export") as page:
                 verify_export(page, base, register, embed, capture)
             verify_groups(browser, base, register, embed, capture)

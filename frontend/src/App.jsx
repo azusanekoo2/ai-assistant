@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Loader2 } from 'lucide-react'
-import { checkBackendHealth, fetchCurrentUser, fetchSessionMessages, fetchSessions } from './api/chat'
+import { checkBackendHealth, fetchCurrentUser, openRecentSession } from './api/chat'
 import { fetchLibrary } from './api/documents'
 import {
   bindIdentity, getStoredToken, setStoredToken, setUnauthorizedHandler, TOKEN_STORAGE_KEY,
@@ -67,26 +67,14 @@ export default function App() {
       return
     }
     try {
-      const [me, sessions, library] = await Promise.all([
-        loginData || fetchCurrentUser(), fetchSessions(), fetchLibrary(),
+      const [me, { page, currentSession, history }, library] = await Promise.all([
+        loginData || fetchCurrentUser(), openRecentSession(identity), fetchLibrary(),
       ])
-      identity.throwIfAborted()
-      let history
-      let available = sessions
-      while (available.length) {
-        try {
-          history = await fetchSessionMessages(available[0].id, identity)
-          break
-        } catch (err) {
-          if (err.status !== 404) throw err
-          available = available.slice(1)
-        }
-      }
       identity.throwIfAborted()
       if (key === version.current) {
         setAccount({
           key, identity, user: me.user, usage: me.usage, ...library,
-          sessions: available, beforeId: history?.before_id,
+          sessionPage: page, currentSession, beforeId: history?.before_id,
           messages: history?.messages || [],
         })
       }

@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react'
 import { Highlight } from './LibraryControls'
 import DocumentSection from './DocumentSection'
 import {
@@ -30,8 +31,29 @@ export default function Sidebar({
   onManageSession,
   onLogout,
 }) {
-  const { visible: sessions, query: sessionQuery, searching: isSearchingSessions,
-    search: onSearchChange, error, refresh } = sessionList
+  const { visible: sessions, query: sessionQuery, loading, search: onSearchChange,
+    error, failedMore, hasMore, loadingMore, retry, loadMore } = sessionList
+  const list = useRef(null)
+  const keyboardPage = useRef(null)
+  const showMore = (event) => {
+    if (!event.detail) keyboardPage.current = { index: sessions.length, list: list.current }
+    loadMore()
+  }
+  useLayoutEffect(() => {
+    if (loadingMore || !keyboardPage.current) return
+    const before = keyboardPage.current
+    keyboardPage.current = null
+    if (list.current !== before.list || loading || error) return
+    if (document.activeElement === document.body || document.activeElement === list.current.lastElementChild) {
+      list.current.querySelectorAll('[data-session-id] > button:first-child')[before.index]?.focus()
+    }
+  }, [loadingMore, loading, error, sessions])
+
+  const retryNotice = (
+    <p role="alert" className="mb-1 px-2.5 py-2 text-xs text-amber-200">
+      获取对话失败，<button type="button" className="underline" onClick={retry}>重试</button>
+    </p>
+  )
   return (
     <aside className="fixed inset-y-0 left-0 z-30 flex w-[260px] shrink-0 flex-col bg-[#171717] md:static">
       {/* 顶行：收起侧边栏按钮放在侧边栏内部 */}
@@ -79,20 +101,19 @@ export default function Sidebar({
       </div>
 
       {/* 历史会话列表 */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+      <div role="region" aria-label="会话列表" ref={list} key={`${sessionList.position}:${sessionQuery.trim()}`}
+        className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         <div className="flex items-center justify-between px-2.5 pt-1 pb-2 text-xs font-medium text-[#8E8E8E]">
           <span>{sessionQuery.trim() ? '搜索结果' : '对话记录'}</span>
-          {isSearchingSessions && (
+          {loading && (
             <Loader2 className="h-3 w-3 animate-spin text-[#8E8E8E]" />
           )}
         </div>
-        {error && (
-          <p role="alert" className="mb-1 px-2.5 py-2 text-xs text-amber-200">
-            获取对话失败，<button type="button" className="underline" onClick={refresh}>重试</button>
+        {error && !failedMore && retryNotice}
+        {loading && !sessions.length ? (
+          <p role="status" className="px-2.5 py-2 text-xs text-[#9B9B9B]">
+            {sessionQuery.trim() ? '正在搜索…' : '正在加载…'}
           </p>
-        )}
-        {isSearchingSessions ? (
-          <p role="status" className="px-2.5 py-2 text-xs text-[#9B9B9B]">正在搜索…</p>
         ) : sessions.length === 0 ? !error && (
           <p className="px-2.5 py-2 text-xs text-[#7A7A7A]">
             {sessionQuery.trim() ? '未找到相关对话' : '暂无对话记录'}
@@ -138,6 +159,14 @@ export default function Sidebar({
               )
             })}
           </div>
+        )}
+        <span className="sr-only" role="status">{sessions.length ? `已显示 ${sessions.length} 条对话` : ''}</span>
+        {failedMore && retryNotice}
+        {hasMore && !error && (
+          <button type="button" onClick={showMore} disabled={loading || loadingMore}
+            className="mt-1 w-full rounded-lg py-2.5 text-xs text-[#B4B4B4] hover:bg-[#242424] hover:text-white disabled:opacity-60">
+            {loadingMore ? '加载中…' : '加载更多对话'}
+          </button>
         )}
       </div>
 

@@ -5,7 +5,7 @@ const narrow = () => window.innerWidth < 768
 
 /** 会话、输入草稿和限定资料一起切换。只在本次登录的内存中保留未发送内容。 */
 export default function useConversationHistory(initial, library, streamRef, setSidebarOpen) {
-  const [currentSession, setCurrent] = useState(initial.sessions[0] || null)
+  const [currentSession, setCurrent] = useState(initial.currentSession)
   const active = useRef(currentSession?.id ?? null)
   const [messages, setMessages] = useState(initial.messages)
   const [input, setInput] = useState('')

@@ -31,7 +31,7 @@ const EMPTY_USAGE = {
 export default function Workspace({ initial, backendInfo, handleRefresh, handleLogout }) {
   const { user } = initial
   const [usage, setUsage] = useState(initial.usage || EMPTY_USAGE)
-  const sessionList = useSessionList(initial.sessions)
+  const sessionList = useSessionList(initial.sessionPage, initial.identity)
   const [managing, setManaging] = useState(null)
   const library = useDocuments(initial, backendInfo)
   const editor = useRef(null)

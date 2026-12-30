@@ -7,6 +7,7 @@ import sqlite3
 import uuid
 
 import bookmark_store
+from session_listing import list_sessions, search_sessions, session_record as _session
 from storage import get_conn, now_iso as _now_iso
 
 # ==================== 会话与消息 CRUD（按 user_id 严格隔离） ====================
@@ -18,10 +19,6 @@ TITLE_LIMIT = 80
 class SessionChanged(Exception):
     def __init__(self):
         super().__init__("对话已更新，请刷新后再确认")
-
-
-def _session(row):
-    return {**dict(row), "pinned": bool(row["pinned"])} if row else None
 
 
 def create_session(
@@ -49,51 +46,6 @@ def create_session(
         "created_at": now,
         "updated_at": now,
     }
-
-
-def list_sessions(
-    user_id: str,
-    db_path: Path | None = None,
-) -> list[dict]:
-    """查询指定用户的全部历史会话，按最近活跃时间倒序排列。"""
-    with get_conn(db_path) as conn:
-        rows = conn.execute(
-            """
-            SELECT id, user_id, title, pinned, revision, created_at, updated_at
-            FROM sessions
-            WHERE user_id = ?
-            ORDER BY updated_at DESC, id DESC
-            """,
-            (user_id,),
-        ).fetchall()
-    return [_session(row) for row in rows]
-
-
-def search_sessions(
-    user_id: str,
-    keyword: str,
-    db_path: Path | None = None,
-) -> list[dict]:
-    """按关键词搜索指定用户的历史会话（同时匹配会话标题与消息正文，严格隔离 user_id）。"""
-    cleaned = keyword.strip()
-    if not cleaned:
-        return list_sessions(user_id=user_id, db_path=db_path)
-
-    # 从每个会话的末尾反向定位最新的字面命中。只返回有界摘要，历史正文按需读取。
-    with get_conn(db_path) as conn:
-        rows = conn.execute(
-            """SELECT s.id, s.user_id, s.title, s.pinned, s.revision, s.created_at, s.updated_at,
-                      m.id AS match_id,
-                      substr(m.content, max(1, instr(lower(m.content), lower(?)) - 24), 96) AS excerpt
-               FROM sessions s LEFT JOIN messages m ON m.session_id=s.id AND m.id=(
-                   SELECT recent.id FROM messages recent WHERE recent.session_id=s.id
-                   AND instr(lower(recent.content), lower(?)) > 0 ORDER BY recent.id DESC LIMIT 1
-               )
-               WHERE s.user_id = ? AND (instr(lower(s.title), lower(?)) > 0 OR m.id IS NOT NULL)
-               ORDER BY s.updated_at DESC, s.id DESC""",
-            (cleaned, cleaned, user_id, cleaned),
-        )
-        return [_session(row) for row in rows]
 
 
 def get_session(session_id: str, user_id: str, db_path: Path | None = None) -> dict | None:

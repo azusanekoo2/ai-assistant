@@ -66,11 +66,11 @@ def verify_sessions(tab, base, register, capture):
     expect(pinned).to_be_visible()
     expect(recent).to_have_count(0)
     held = []
-    path = "**/api/sessions/search"
+    path = "**/api/sessions/page"
     tab.route(path, lambda route: held.append(route), times=1)
     with tab.expect_request(path) as slow:
         search.fill("slow")
-    assert slow.value.method == "POST" and slow.value.post_data_json == {"query": "slow"}
+    assert slow.value.method == "POST" and slow.value.post_data_json == {"query": "slow", "limit": 40, "cursor": None}
     expect(rows).to_have_count(0)
     expect(sidebar.get_by_text("正在搜索…")).to_be_visible()
     search.fill("最近")

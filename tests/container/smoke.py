@@ -294,6 +294,12 @@ def verify():
         assert api(chunks, {"query": "evidence"}, token=user)["total"] == 1
         assert api("/api/sessions/search", {"query": "引用核对"}, token=user)["sessions"][0]["id"] == session
         assert api("/api/sessions/search", {"query": "引用核对"}, token=other)["sessions"] == []
+        first = api("/api/sessions?limit=1", token=user)
+        assert first["sessions"][0]["id"] == session and first["latest"]["id"] != session
+        query = {"cursor": first["next_cursor"], "limit": 1}
+        second = api("/api/sessions/page", query, token=user)
+        assert second["sessions"][0]["id"] == first["latest"]["id"]
+        assert not api("/api/sessions/page", {"query": "引用核对"}, token=other)["sessions"]
         limited = api("/api/chat", {"message": "limit-check"}, token=user)
         assert limited[-2]["trace"]["finish_reason"] == "length" and "长度上限" in limited[-1]["error"]
         assert limited[-2]["turn_usage"]["total_tokens"] == 18

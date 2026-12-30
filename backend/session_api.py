@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 import auth
 import db
 import session_export
+import session_listing
 import session_store
 
 router = APIRouter(tags=["会话"])
@@ -22,11 +23,33 @@ def _private(data):
 def list_sessions(
     q: str = "",
     current_user: dict = Depends(auth.get_current_user),
+    limit: int | None = Query(default=None, ge=1, le=session_listing.MAX_PAGE),
 ):
     keyword = q.strip()
     user_id = current_user["id"]
+    if limit is not None:
+        return _private(session_listing.page(user_id, limit=limit, query=keyword))
     sessions = db.search_sessions(user_id, keyword) if keyword else db.list_sessions(user_id)
     return _private({"sessions": sessions})
+
+
+class SessionCursor(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    pinned: StrictBool
+    updated_at: str = Field(min_length=1, max_length=80)
+    id: str = Field(min_length=1, max_length=128)
+
+
+class SessionPage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    query: str = ""
+    limit: int = Field(default=session_listing.PAGE_SIZE, strict=True, ge=1, le=session_listing.MAX_PAGE)
+    cursor: SessionCursor | None = None
+
+
+@router.post("/api/sessions/page", summary="按置顶与最近活动顺序分批读取本人对话或搜索结果")
+def session_page(req: SessionPage, current_user: dict = Depends(auth.get_current_user)):
+    return _private(session_listing.page(current_user["id"], **req.model_dump()))
 
 
 class SessionSearch(BaseModel):

@@ -22,6 +22,47 @@ export async function fetchSessions(query = '', signal) {
   return data.sessions || []
 }
 
+export const SESSION_PAGE_SIZE = 40
+
+export async function fetchSessionPage({ term = '', cursor = null, paged = true, signal } = {}) {
+  if (!paged) {
+    const sessions = await fetchSessions(term, signal)
+    return { sessions, latest: sessions[0], paged: false, next: null }
+  }
+  const query = term.trim()
+  const data = query || cursor
+    ? await privateQuery('/api/sessions/page', '获取会话失败', { query, cursor, limit: SESSION_PAGE_SIZE }, signal)
+    : await authJson(`/api/sessions?limit=${SESSION_PAGE_SIZE}`, '获取会话列表失败', { signal })
+  const sessions = data.sessions || []
+  // 旧服务忽略 limit 并返回按时间排列的完整列表，后续沿用原有的 POST 搜索。
+  return {
+    sessions, latest: data.latest || sessions[0], next: data.next_cursor || null,
+    paged: Object.hasOwn(data, 'next_cursor'),
+  }
+}
+
+export async function openRecentSession(signal) {
+  let page = await fetchSessionPage({ signal })
+  let retried = false
+  while (page.latest) {
+    try {
+      const history = await fetchSessionMessages(page.latest.id, signal)
+      return { page, currentSession: history.session || page.latest, history }
+    } catch (err) {
+      if (err.status !== 404) throw err
+      // 另一标签页可能刚删除了登录落点。刷新一次后仍有竞争时，尝试本页其余条目。
+      if (!retried && page.paged) {
+        retried = true
+        page = await fetchSessionPage({ signal })
+      } else {
+        const sessions = page.sessions.filter((item) => item.id !== page.latest.id)
+        page = { ...page, sessions, latest: sessions[0] }
+      }
+    }
+  }
+  return { page, currentSession: null, history: null }
+}
+
 export function fetchSessionMessages(id, signal, { before, around, after } = {}) {
   const params = new URLSearchParams({ limit: '30' })
   if (before) params.set('before_id', before)
