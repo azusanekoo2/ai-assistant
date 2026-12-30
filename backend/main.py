@@ -145,6 +145,7 @@ def health_check():
         "keyword_import": True,
         "passage_search": True,
         "document_groups": True,
+        "document_comparison": True,
         "session_management": True,
         "embedding_model": embedding_model,
         "max_selected_documents": MAX_SELECTED_DOCUMENTS,

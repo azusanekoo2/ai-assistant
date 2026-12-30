@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 import auth
 import db
+import document_comparison
 from document_focus import DocumentIds
 import document_groups
 import document_store
@@ -35,6 +36,29 @@ def list_documents(current_user: dict = Depends(auth.get_current_user)):
 @router.get("/api/documents/duplicates", summary="只读检查当前账号中片段完全相同的资料")
 def duplicates(current_user: dict = Depends(auth.get_current_user)):
     return JSONResponse(document_store.duplicate_groups(current_user["id"]), headers={"Cache-Control": "no-store"})
+
+
+class Comparison(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    document_ids: DocumentIds
+    include_equal: StrictBool = False
+    offset: int = Field(default=0, strict=True, ge=0, le=10_000_000)
+    limit: int = Field(default=6, strict=True, ge=1, le=12)
+
+
+@router.post("/api/documents/compare", summary="只读对比两份本人资料的有序原文片段")
+def compare_documents(req: Comparison, current_user: dict = Depends(auth.get_current_user)):
+    if len(req.document_ids) != 2 or len(set(req.document_ids)) != 2:
+        raise HTTPException(status_code=400, detail="请选择两份不同的资料")
+    try:
+        result = document_comparison.compare(
+            current_user["id"], *req.document_ids, offset=req.offset, limit=req.limit, include_equal=req.include_equal,
+        )
+    except ValueError:
+        raise HTTPException(status_code=409, detail="资料片段不完整，无法对比。请核对原文。") from None
+    if result is None:
+        raise HTTPException(status_code=404, detail="所选资料已删除或不可用，请重新选择")
+    return result
 
 
 def selected_ids(ids):
