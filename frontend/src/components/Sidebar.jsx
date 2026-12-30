@@ -7,7 +7,8 @@ import {
   PanelLeftClose,
   Search,
   SquarePen,
-  Trash2,
+  MoreHorizontal,
+  Pin,
   X,
 } from 'lucide-react'
 
@@ -19,19 +20,18 @@ function formatTokenCount(num) {
 export default function Sidebar({
   user,
   usage,
-  sessions,
+  sessionList,
   currentSessionId,
-  sessionQuery,
-  isSearchingSessions,
   backendInfo,
   library,
   onClose,
   onNewChat,
-  onSearchChange,
   onSelectSession,
-  onDeleteSession,
+  onManageSession,
   onLogout,
 }) {
+  const { visible: sessions, query: sessionQuery, searching: isSearchingSessions,
+    search: onSearchChange, error, refresh } = sessionList
   return (
     <aside className="fixed inset-y-0 left-0 z-30 flex w-[260px] shrink-0 flex-col bg-[#171717] md:static">
       {/* 顶行：收起侧边栏按钮放在侧边栏内部 */}
@@ -86,7 +86,14 @@ export default function Sidebar({
             <Loader2 className="h-3 w-3 animate-spin text-[#8E8E8E]" />
           )}
         </div>
-        {sessions.length === 0 ? (
+        {error && (
+          <p role="alert" className="mb-1 px-2.5 py-2 text-xs text-amber-200">
+            获取对话失败，<button type="button" className="underline" onClick={refresh}>重试</button>
+          </p>
+        )}
+        {isSearchingSessions ? (
+          <p role="status" className="px-2.5 py-2 text-xs text-[#9B9B9B]">正在搜索…</p>
+        ) : sessions.length === 0 ? !error && (
           <p className="px-2.5 py-2 text-xs text-[#7A7A7A]">
             {sessionQuery.trim() ? '未找到相关对话' : '暂无对话记录'}
           </p>
@@ -96,7 +103,7 @@ export default function Sidebar({
               const active = session.id === currentSessionId
               return (
                 <div
-                  key={session.id}
+                  key={session.id} data-session-id={session.id}
                   className={`group flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-sm transition-colors ${
                     active
                       ? 'bg-[#2F2F2F] text-white'
@@ -106,9 +113,11 @@ export default function Sidebar({
                   <button type="button" onClick={() => onSelectSession(session)}
                     aria-current={active ? 'true' : undefined}
                     className="flex min-w-0 flex-1 items-center gap-2 text-left">
-                    <MessageSquare className="h-3.5 w-3.5 shrink-0 text-[#8E8E8E]" />
+                    {session.pinned ? (
+                      <Pin aria-label="已置顶" className="h-3.5 w-3.5 shrink-0 text-[#D4D4D4]" />
+                    ) : <MessageSquare className="h-3.5 w-3.5 shrink-0 text-[#8E8E8E]" />}
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate"><Highlight text={session.title} term={sessionQuery.trim()} /></span>
+                      <span id={`session-label-${session.id}`} className="block truncate"><Highlight text={session.title} term={sessionQuery.trim()} /></span>
                       {sessionQuery.trim() && session.excerpt && (
                         <span className="mt-1 line-clamp-2 break-all text-xs leading-relaxed text-[#B4B4B4]">
                           <Highlight text={session.excerpt} term={sessionQuery.trim()} />
@@ -118,11 +127,12 @@ export default function Sidebar({
                   </button>
                   <button
                     type="button"
-                    onClick={(e) => onDeleteSession(e, session.id)}
-                    title="删除对话"
-                    className="ml-1 shrink-0 rounded-md p-1 text-[#8E8E8E] transition-opacity hover:text-rose-400 group-hover:opacity-100 focus-visible:opacity-100 md:opacity-0"
+                    onClick={() => onManageSession(session)}
+                    title="管理对话"
+                    aria-label="管理对话" aria-describedby={`session-label-${session.id}`}
+                    className="ml-1 shrink-0 rounded-md p-1 text-[#B4B4B4] transition-opacity hover:bg-white/10 hover:text-white group-hover:opacity-100 focus-visible:opacity-100 md:opacity-0"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <MoreHorizontal className="h-4 w-4" />
                   </button>
                 </div>
               )

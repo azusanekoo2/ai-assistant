@@ -8,7 +8,7 @@ function resolve(approval, result) {
 }
 
 /** 本轮输出只写入该轮回答，切走会话后迟到的响应无法覆盖新消息。 */
-export default function useChatTurn({ history, library, streamRef, mode, onSession, onUsage }) {
+export default function useChatTurn({ history, library, streamRef, mode, onSession, onUsage, onSettled }) {
   const [streaming, setStreaming] = useState(false)
   const { setMessages, setInput } = history
 
@@ -99,6 +99,7 @@ export default function useChatTurn({ history, library, streamRef, mode, onSessi
         pendingApproval: msg.pendingApproval?.status === 'pending'
           ? { ...msg.pendingApproval, status: 'closed' } : msg.pendingApproval,
       }))
+      if (accepted) onSettled()
       if (streamRef.current === controller) {
         streamRef.current = null
         setStreaming(false)

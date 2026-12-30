@@ -130,7 +130,9 @@ export default function useConversationHistory(initial, library, streamRef, setS
       if (options?.target && data.target_id !== options.target) throw new Error('目标消息不可用')
       locate.current = data.target_id
       setMessages(data.messages || [])
-      setCurrent(data.session)
+      // 管理弹窗可能在加载历史期间保存了新标题，迟到的历史响应只补消息。
+      setCurrent((prev) => prev?.id === session.id && prev.revision > data.session.revision
+        ? prev : data.session)
       setNewer({ cursor: data.after_id, status: 'ready' })
       if (draft) library.setScope(draft.scope)
       else library.restoreScope(data.messages || [])
@@ -184,5 +186,7 @@ export default function useConversationHistory(initial, library, streamRef, setS
     locateTarget: () => jumpTo(targetId),
     isActive: (id) => active.current === id,
     forgetDraft: (id) => drafts.current.delete(id),
+    hasDraft: (id) => id === active.current ? Boolean(input) : drafts.current.has(id),
+    updateMetadata: (next) => setCurrent((prev) => prev?.id === next.id ? { ...prev, ...next } : prev),
   }
 }

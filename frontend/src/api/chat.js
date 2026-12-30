@@ -17,7 +17,7 @@ export const fetchCurrentUser = () => authJson('/api/auth/me', '登录态校验�
 export async function fetchSessions(query = '', signal) {
   const cleaned = query.trim()
   const path = cleaned ? `/api/sessions?q=${encodeURIComponent(cleaned)}` : '/api/sessions'
-  const data = await authJson(path, '获取会话列表失败', { signal })
+  const data = await authJson(path, '获取会话列表失败', { signal, cache: 'no-store' })
   return data.sessions || []
 }
 
@@ -30,8 +30,20 @@ export function fetchSessionMessages(id, signal, { before, around, after } = {})
     { signal, cache: 'no-store' })
 }
 
-export const deleteSession = (id) =>
-  authJson(`/api/sessions/${encodeURIComponent(id)}`, '删除会话失败', { method: 'DELETE' })
+const sessionPath = (id) => `/api/sessions/${encodeURIComponent(id)}`
+
+export const fetchSessionDetails = (id, signal) =>
+  authJson(sessionPath(id), '获取对话详情失败', { signal, cache: 'no-store' })
+
+export const editSession = (id, changes, signal) =>
+  authJson(sessionPath(id), '更新对话失败', {
+    method: 'PATCH', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(changes),
+  })
+
+export const deleteSession = (id, revision, signal) => {
+  const suffix = revision == null ? '' : `?revision=${encodeURIComponent(revision)}`
+  return authJson(sessionPath(id) + suffix, '删除会话失败', { method: 'DELETE', signal })
+}
 
 export function submitApprovalDecision(approvalId, approved, reason = '') {
   return authJson(`/api/approvals/${encodeURIComponent(approvalId)}`, '提交审批决定失败', {

@@ -31,6 +31,7 @@ from tests.browser.registration import verify_registration
 from tests.browser.passages import verify_passages
 from tests.browser.history import verify_history
 from tests.browser.groups import verify_groups
+from tests.browser.sessions import verify_sessions
 from tests.browser.streaming import verify_streaming
 from tests.browser.library import verify_library, verify_keyword, verify_semantic
 
@@ -285,6 +286,23 @@ def main():
         errors = []
         context.on("page", lambda page: page.on("pageerror", lambda err: errors.append(str(err))))
         context.set_default_timeout(7500)
+
+        @contextmanager
+        def isolated(name):
+            # 每组流程使用独立的登录态。显式创建 context，便于模拟多个同账号标签页。
+            own = browser.new_context(viewport={"width": 1280, "height": 800})
+            own.on("page", lambda page: page.on("pageerror", lambda err: errors.append(str(err))))
+            own.set_default_timeout(7500)
+            page = own.new_page()
+            try:
+                yield page
+            except Exception:
+                if not page.is_closed():
+                    capture(page, f"failed-{name}")
+                raise
+            finally:
+                own.close()
+
         try:
             verify_registration(browser, base, capture)
             other, tab = check_uploads(context, base, embed, args.full_wait, capture)
@@ -292,42 +310,19 @@ def main():
             verify_recovery(tab, other, embed, capture)
             verify_keyword(tab, embed, capture)
             verify_semantic(tab, embed, capture)
-            history_context = browser.new_context(viewport={"width": 1280, "height": 800})
-            session_tab = history_context.new_page()
-            session_tab.on("pageerror", lambda err: errors.append(str(err)))
-            session_tab.set_default_timeout(7500)
-            try:
-                verify_history(session_tab, base, register, capture)
-                verify_streaming(session_tab, capture)
-            except Exception:
-                capture(session_tab, "failed-history")
-                raise
-            focus_tab = browser.new_page(viewport={"width": 1280, "height": 800})
-            focus_tab.on("pageerror", lambda err: errors.append(str(err)))
-            focus_tab.set_default_timeout(7500)
-            try:
-                verify_focus(focus_tab, base, register, embed, capture)
-                verify_images(focus_tab, capture)
-                verify_duplicates(focus_tab, embed, capture)
-            except Exception:
-                capture(focus_tab, "failed-focus")
-                raise
-            anchor_tab = browser.new_page(viewport={"width": 1280, "height": 800})
-            anchor_tab.on("pageerror", lambda err: errors.append(str(err)))
-            anchor_tab.set_default_timeout(7500)
-            try:
-                verify_anchors(anchor_tab, base, register, capture)
-            except Exception:
-                capture(anchor_tab, "failed-anchor")
-                raise
-            search_tab = browser.new_page(viewport={"width": 1280, "height": 800})
-            search_tab.on("pageerror", lambda err: errors.append(str(err)))
-            search_tab.set_default_timeout(7500)
-            try:
-                verify_passages(search_tab, base, register, embed, capture)
-            except Exception:
-                capture(search_tab, "failed-passages")
-                raise
+            with isolated("history") as page:
+                verify_history(page, base, register, capture)
+                verify_streaming(page, capture)
+            with isolated("focus") as page:
+                verify_focus(page, base, register, embed, capture)
+                verify_images(page, capture)
+                verify_duplicates(page, embed, capture)
+            with isolated("anchor") as page:
+                verify_anchors(page, base, register, capture)
+            with isolated("passages") as page:
+                verify_passages(page, base, register, embed, capture)
+            with isolated("sessions") as page:
+                verify_sessions(page, base, register, capture)
             verify_groups(browser, base, register, embed, capture)
             assert not errors, errors
         except Exception:

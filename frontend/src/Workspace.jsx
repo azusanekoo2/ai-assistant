@@ -6,17 +6,15 @@ import {
   ArrowDown, Loader2, PanelLeft,
   SquarePen,
 } from 'lucide-react'
-import {
-  deleteSession,
-  fetchCurrentUser,
-  fetchSessions,
-} from './api/chat'
+import { fetchCurrentUser } from './api/chat'
+import useSessionList from './useSessionList'
 import MessageItem from './components/MessageItem'
 import Sidebar from './components/Sidebar'
 import { RemoveDialog } from './components/LibraryControls'
 import Composer from './components/Composer'
 
 const Library = lazy(() => import('./components/Library'))
+const SessionDialog = lazy(() => import('./components/SessionDialog'))
 
 const SAMPLE_PROMPTS = [
   '用 MCP 计算器算一下 (1280 * 0.85 + 39.9) / 3 保留两位小数',
@@ -33,9 +31,8 @@ const EMPTY_USAGE = {
 export default function Workspace({ initial, backendInfo, handleRefresh, handleLogout }) {
   const { user } = initial
   const [usage, setUsage] = useState(initial.usage || EMPTY_USAGE)
-  const [sessions, setSessions] = useState(initial.sessions)
-  const [sessionQuery, setSessionQuery] = useState('')
-  const [isSearchingSessions, setIsSearchingSessions] = useState(false)
+  const sessionList = useSessionList(initial.sessions)
+  const [managing, setManaging] = useState(null)
   const library = useDocuments(initial, backendInfo)
   const editor = useRef(null)
   const [sidebarOpen, setSidebarOpen] = useState(() =>
@@ -49,7 +46,6 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
   const currentSessionId = currentSession?.id ?? null
   const locked = history.state !== 'ready'
   const handleNewChat = () => history.newChat()
-  const [sessionRevision, setSessionRevision] = useState(0)
 
   useEffect(() => {
     const handleResize = () => {
@@ -61,67 +57,29 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
     return () => window.removeEventListener('resize', handleResize)
   }, [])
 
-  const upsertSessionToTop = (session) => {
-    setSessions((prev) => [
-      session,
-      ...prev.filter((item) => item.id !== session.id),
-    ])
+  const sessionSaved = (next) => {
+    setManaging(null)
+    sessionList.upsert(next)
+    history.updateMetadata(next)
   }
 
-  // 会话搜索防抖：同时匹配标题与历史消息正文
-  useEffect(() => {
-    if (!user) return
-    const controller = new AbortController()
-    const timer = setTimeout(async () => {
-      setIsSearchingSessions(true)
-      try {
-        const list = await fetchSessions(sessionQuery, controller.signal)
-        if (!controller.signal.aborted) setSessions(list)
-      } catch {
-        // 401 已由全局拦截处理
-      } finally {
-        if (!controller.signal.aborted) setIsSearchingSessions(false)
-      }
-    }, 200)
-
-    return () => {
-      controller.abort()
-      clearTimeout(timer)
-    }
-  }, [sessionQuery, user, sessionRevision])
-
-  const handleDeleteSession = async (e, sessionId) => {
-    e.stopPropagation()
-    try {
-      await deleteSession(sessionId)
-      initial.identity.throwIfAborted()
-      const remaining = sessions.filter((item) => item.id !== sessionId)
-      history.forgetDraft(sessionId)
-      setSessions((prev) => prev.filter((item) => item.id !== sessionId))
-      setSessionRevision((n) => n + 1)
-
-      fetchCurrentUser()
-        .then((me) => setUsage(me.usage || EMPTY_USAGE))
-        .catch(() => {})
-
-      if (history.isActive(sessionId)) {
-        if (remaining.length > 0) {
-          await selectSession(remaining[0], { discard: true })
-        } else {
-          history.newChat({ discard: true })
-        }
-      }
-    } catch (err) {
-      if (err.name !== 'AbortError') alert(`删除失败：${err.message}`)
+  const sessionDeleted = (id) => {
+    setManaging(null)
+    const next = sessionList.visible.find((item) => item.id !== id)
+    history.forgetDraft(id)
+    sessionList.remove(id)
+    fetchCurrentUser().then((me) => setUsage(me.usage || EMPTY_USAGE)).catch(() => {})
+    if (history.isActive(id)) {
+      if (next) selectSession(next, { discard: true })
+      else history.newChat({ discard: true })
     }
   }
 
   const { streaming: isStreaming, send: handleSend, stop: handleStop, approve } = useChatTurn({
-    history, library, streamRef: abortControllerRef, mode: chatMode, onUsage: setUsage,
-    onSession: (session) => {
-      setSessionRevision((n) => n + 1)
-      upsertSessionToTop(session)
-    },
+    history, library, streamRef: abortControllerRef, mode: chatMode,
+    onUsage: setUsage,
+    onSettled: sessionList.refresh,
+    onSession: (session) => sessionList.upsert(session, true),
   })
 
   const canRestore = (msg) => !targetId && !input && !isStreaming && (msg.finishStatus || msg.trace?.finish_status) &&
@@ -170,6 +128,14 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
         </Suspense>
       )}
       {library.removing && <RemoveDialog library={library} />}
+      {managing && (
+        <Suspense fallback={null}>
+          <SessionDialog session={managing} canEdit={backendInfo.sessionManagement || Boolean(managing.revision)}
+            generating={isStreaming && currentSessionId === managing.id} hasDraft={history.hasDraft(managing.id)}
+            onSaved={sessionSaved} onDeleted={sessionDeleted} onRefresh={sessionList.refresh}
+            onClose={() => setManaging(null)} />
+        </Suspense>
+      )}
 
       {sidebarOpen && (
         <div
@@ -182,17 +148,14 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
         <Sidebar
           user={user}
           usage={usage}
-          sessions={sessions}
+          sessionList={sessionList}
           currentSessionId={currentSessionId}
-          sessionQuery={sessionQuery}
-          isSearchingSessions={isSearchingSessions}
           library={library}
           backendInfo={backendInfo}
           onClose={() => setSidebarOpen(false)}
           onNewChat={handleNewChat}
-          onSearchChange={setSessionQuery}
-          onSelectSession={(item) => selectSession(item, { target: sessionQuery.trim() ? item.match_id : null })}
-          onDeleteSession={handleDeleteSession}
+          onSelectSession={(item) => selectSession(item, { target: sessionList.query.trim() ? item.match_id : null })}
+          onManageSession={setManaging}
           onLogout={handleLogout}
         />
       )}
