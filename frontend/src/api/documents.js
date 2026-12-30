@@ -77,8 +77,9 @@ async function uploadResult(response, signal) {
   return data
 }
 
-export function deleteDocument(id) {
-  return authJson(`/api/documents/${encodeURIComponent(id)}`, '删除文档失败', { method: 'DELETE' })
+export function deleteDocument(id, bookmarkRevision, signal) {
+  const suffix = bookmarkRevision == null ? '' : `?bookmark_revision=${encodeURIComponent(bookmarkRevision)}`
+  return authJson(`/api/documents/${encodeURIComponent(id)}${suffix}`, '删除文档失败', { method: 'DELETE', signal })
 }
 
 export async function fetchUploadStatus(id, signal) {

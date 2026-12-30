@@ -265,6 +265,13 @@ def verify():
         assert diff["counts"]["changed"] == 1 and diff["counts"]["added"] == diff["right"]["chunk_count"] - 1
         assert diff["has_more"] and len(diff["rows"]) == 6 and diff["rows"][0]["left"]["content"] == "evidence"
         assert EmbeddingServer.calls == 3 and EmbeddingServer.chats == 0
+        saved = {"doc_id": doc["id"], "chunk_index": 1, "note": "登录后核对的备注"}
+        api("/api/bookmarks", saved, token=other, expected=404)
+        mark = api("/api/bookmarks", saved, token=user)
+        api("/api/bookmarks", saved, token=user, expected=409)
+        api("/api/documents/" + doc["id"], token=user, method="DELETE", expected=409)
+        assert api("/api/bookmarks/search", {}, token=other)["bookmarks"] == []
+        assert mark["note"] not in json.dumps(api(chunks, token=user), ensure_ascii=False)
         session = check_chat(user, other, doc["id"])
         api(f"/api/sessions/{session}/export?format=json", token=other, expected=404)
         overview = {"message": "请概括", "document_ids": [upgraded], "document_focus": {"mode": "overview"}}
@@ -315,8 +322,13 @@ def verify():
         cited = api(export + "&include_sources=true", token=user)["messages"]
         assert cited[1]["sources"][0]["content"] == "evidence"
         assert doc_id not in json.dumps(cited)
+        marks = api("/api/bookmarks/search", {"query": "核对的备注", "only_notes": True}, token=user)
+        assert marks["total"] == 1 and marks["bookmarks"][0]["doc_id"] == doc_id
+        assert marks["bookmarks"][0]["note"] not in json.dumps(cited, ensure_ascii=False)
+        assert marks["bookmarks"][0]["content"] == "evidence"
         links = api("/api/documents/" + doc_id + "/references", token=user)
         assert links["total"] == links["questions"] == links["answers"] == links["group_count"] == 1
+        assert links["bookmark_count"] == links["note_count"] == links["bookmark_revision"] == 1
         verify_group(user, group_id, doc_id, upgraded)
         target = links["sessions"][0]["last_message_id"]
         located = api(f"/api/sessions/{session}/messages?around_id={target}&limit=1", token=user)
@@ -324,7 +336,7 @@ def verify():
         copy = api("/api/documents", b"evidence", token=user, upload=True)
         assert copy["reused"] and copy["id"] == doc_id and EmbeddingServer.calls == 0
         assert EmbeddingServer.chats == 0
-        print("PASS persistent documents, groups, pinned title, export, citation and trace after restart, zero new model requests")
+        print("PASS persistent documents, groups, private notes, pinned title, export, citation and trace after restart, zero new model requests")
 
 
 with ThreadingHTTPServer(("127.0.0.1", 9193), EmbeddingServer) as server:

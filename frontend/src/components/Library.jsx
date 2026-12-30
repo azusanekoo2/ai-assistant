@@ -1,58 +1,15 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useState } from 'react'
-import { ArrowLeft, BookOpen, Check, Columns2, Files, FileText, Folders, Loader2, TextSearch, Upload, X } from 'lucide-react'
+import { ArrowLeft, Bookmark, BookOpen, Check, Columns2, Files, FileText, Folders, Loader2, TextSearch, Upload, X } from 'lucide-react'
 import useDuplicateReview from '../useDuplicateReview'
-import { searchDocuments } from '../api/documents'
+import useLibrarySearch from '../useLibrarySearch'
 import { UploadItem } from './DocumentSection'
 import { fileMeta, Highlight, iconButton, Modal, primary, SearchField, UploadButton } from './LibraryControls'
 import DocumentGroups from './DocumentGroups'
 import DocumentReader from './DocumentReader'
 import PassageSearch from './PassageSearch'
 
+const Bookmarks = lazy(() => import('./Bookmarks'))
 const DocumentComparison = lazy(() => import('./DocumentComparison'))
-
-function useSearch(term, documents) {
-  const [results, setResults] = useState([])
-  const [cursor, setCursor] = useState(null)
-  const offset = cursor?.docs === documents ? cursor.offset : 0
-  const [more, setMore] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [retry, setRetry] = useState(0)
-
-  useEffect(() => {
-    if (!term) {
-      setBusy(false)
-      setError('')
-      return
-    }
-    const controller = new AbortController()
-    setBusy(true)
-    setError('')
-    const timer = setTimeout(async () => {
-      try {
-        const data = await searchDocuments(term, offset, controller.signal)
-        if (controller.signal.aborted) return
-        setResults((prev) => offset ? [...prev, ...data.documents] : data.documents)
-        setMore(data.has_more)
-      } catch (err) {
-        if (!controller.signal.aborted) setError(err.message)
-      } finally {
-        if (!controller.signal.aborted) setBusy(false)
-      }
-    }, offset ? 0 : 220)
-    return () => {
-      clearTimeout(timer)
-      controller.abort()
-    }
-  }, [term, offset, documents, retry])
-
-  return {
-    results: term ? results : documents, busy, error, more: Boolean(term) && more,
-    loadMore: () => setCursor({ docs: documents, offset: results.length }),
-    reset: () => { setCursor(null); setResults([]); setMore(false) },
-    reload: () => setRetry((n) => n + 1),
-  }
-}
 
 function LibraryRow({ doc, current, term, checked, disabled, onToggle, onOpen }) {
   return (
@@ -91,6 +48,8 @@ export default function Library({ library, onApply, backendInfo }) {
   const [selection, setSelection] = useState(() => library.scope.map((d) => d.id))
   const [groupsOpen, setGroupsOpen] = useState(false)
   const [compareIds, setCompareIds] = useState(null)
+  const [bookmarksOpen, setBookmarksOpen] = useState(false)
+  const [bookmarkVersion, refreshBookmarks] = useState(0)
   const [groupName, setGroupName] = useState('')
   const [drag, setDrag] = useState(false)
   useEffect(() => {
@@ -104,7 +63,7 @@ export default function Library({ library, onApply, backendInfo }) {
   const term = passages ? '' : search.trim()
   const [review, setReview] = useState(false)
   const duplicates = useDuplicateReview(review, documents)
-  const normal = useSearch(term, documents)
+  const normal = useLibrarySearch(term, documents)
   const lookup = review ? duplicates : normal
   const limit = backendInfo.maxSelected || 10
   const chosen = selection.map((id) => documents.find((doc) => doc.id === id)).filter(Boolean)
@@ -122,6 +81,13 @@ export default function Library({ library, onApply, backendInfo }) {
     setSearch(value)
     setTarget({})
     if (value.trim() !== term) normal.reset()
+  }
+  const jumpToBookmark = ({ doc_id, chunk_index }) => {
+    updateSearch('')
+    setTarget({ id: doc_id, chunk: chunk_index, jump: bookmarkVersion + 1 })
+    setDetail(true)
+    setBookmarksOpen(false)
+    refreshBookmarks((n) => n + 1)
   }
   const applyGroup = (group) => {
     const ids = group.documents.map((doc) => doc.id)
@@ -164,7 +130,7 @@ export default function Library({ library, onApply, backendInfo }) {
             <Upload className="h-6 w-6" />{library.keywordOnly ? '松开以按关键词导入' : '松开以上传资料'}
           </div>
         )}
-        <header className="flex shrink-0 items-center justify-between gap-2 border-b border-[#383838] px-3 py-3 md:px-6 md:py-4">
+        <header className="flex shrink-0 items-center justify-between gap-2 border-b border-[#383838] px-3 py-3 max-[359px]:px-2 md:px-6 md:py-4">
           <div className="flex min-w-0 items-center gap-2.5">
             {detail && (
               <button type="button" title="返回列表" className={`${iconButton} md:hidden`} onClick={() => setDetail(false)}>
@@ -175,7 +141,13 @@ export default function Library({ library, onApply, backendInfo }) {
             <h2 id="library-title" className="text-[22px] font-semibold whitespace-nowrap">资料库</h2>
             <span className="text-xs whitespace-nowrap text-[#B4B4B4] max-[389px]:hidden">{documents.length} 份</span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 max-[389px]:gap-0.5">
+            {backendInfo.bookmarks && (
+              <button type="button" title="我的收藏" aria-label="我的收藏"
+                className={`${iconButton} inline-flex items-center gap-1.5 text-sm`} onClick={() => setBookmarksOpen(true)}>
+                <Bookmark className="h-4 w-4" /><span className="hidden min-[520px]:inline">收藏</span>
+              </button>
+            )}
             {backendInfo.documentGroups && !passages && (
               <button type="button" title="资料组" aria-label="资料组"
                 className={`${iconButton} items-center gap-1.5 text-sm ${detail ? 'hidden md:inline-flex' : 'inline-flex'}`}
@@ -185,7 +157,7 @@ export default function Library({ library, onApply, backendInfo }) {
             )}
             {!passages && (
               <div className={detail ? 'hidden md:flex' : 'flex'}>
-                <UploadButton library={library} className="inline-flex items-center gap-1.5 rounded-full whitespace-nowrap border border-[#515151] px-3.5 py-2 text-sm hover:bg-[#383838]" />
+                <UploadButton library={library} className="inline-flex items-center gap-1.5 rounded-full whitespace-nowrap border border-[#515151] px-3.5 py-2 text-sm hover:bg-[#383838] max-[359px]:px-2" />
               </div>
             )}
             <button type="button" title="关闭资料库" onClick={library.close} className={iconButton}><X className="h-5 w-5" /></button>
@@ -288,8 +260,8 @@ export default function Library({ library, onApply, backendInfo }) {
           <div className={`min-w-0 flex-1 flex-col ${detail ? 'flex' : 'hidden md:flex'}`}>
             {activeId ? (
               <DocumentReader
-                key={`${activeId}-${anchor || 0}-${term}`} id={activeId} anchor={anchor}
-                detail={detail} term={highlights} library={library} onApply={onApply} backendInfo={backendInfo}
+                key={`${activeId}-${anchor || 0}-${target.jump || 0}-${term}`} id={activeId} anchor={anchor}
+                bookmarkVersion={bookmarkVersion} detail={detail} term={highlights} library={library} onApply={onApply} backendInfo={backendInfo}
               />
             ) : (
               <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm text-[#AFAFAF]">
@@ -316,6 +288,12 @@ export default function Library({ library, onApply, backendInfo }) {
           <button type="button" className={`${primary} shrink-0`} disabled={library.locked || !canApply} onClick={() => onApply(chosen)}>用所选资料提问</button>
         </footer>
       </div>
+      {bookmarksOpen && (
+        <Suspense fallback={null}>
+          <Bookmarks identity={library.identity} selection={selection} missing={missing} onOpen={jumpToBookmark}
+            onChange={() => refreshBookmarks((n) => n + 1)} onClose={() => setBookmarksOpen(false)} />
+        </Suspense>
+      )}
       {compareIds && (
         <Suspense fallback={null}>
           <DocumentComparison ids={compareIds} library={library} onClose={() => setCompareIds(null)} />

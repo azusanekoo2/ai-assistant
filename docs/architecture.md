@@ -49,6 +49,9 @@ erDiagram
     users ||--o{ sessions : "拥有"
     users ||--o{ documents : "拥有"
     users ||--o{ document_groups : "保存选择"
+    users ||--o{ document_bookmarks : "本人收藏"
+    documents ||--o{ document_bookmarks : "同账号的资料"
+    doc_chunks ||--o| document_bookmarks : "原文位置"
     document_groups ||--o{ document_group_members : "有序成员"
     documents ||--o{ document_group_members : "同账号的引用"
     sessions ||--o{ messages : "包含(级联删除)"
@@ -92,8 +95,19 @@ erDiagram
         TEXT embedding_model
         TEXT embedding_space
         INTEGER index_revision
+        INTEGER bookmark_revision
         TEXT index_mode
         TEXT created_at
+    }
+    document_bookmarks {
+        TEXT user_id PK,FK
+        TEXT id PK
+        TEXT doc_id FK
+        INTEGER chunk_id FK
+        TEXT note
+        INTEGER revision
+        TEXT created_at
+        TEXT updated_at
     }
     document_groups {
         TEXT user_id PK,FK
@@ -213,6 +227,12 @@ MCP 审批从创建请求时起按单调时钟计时，默认 60 秒。用户可
 模型输出的 Markdown 图片默认只展示替代文字与目标主机。用户单独点击后，浏览器才会请求相应图片，禁用来源页传递。点击仍会让图片服务收到网络地址、请求网址及浏览器依自身策略携带的站点信息。相对路径、非 HTTP(S) 协议及带用户信息的网址不会生成可加载的图片或链接。该行为独立于服务器网页工具的逐跳公网检查。
 
 完整操作和返回码见 [资料库说明](library.md)。可重复的基准与验证步骤见 [验证说明](verification.md)。
+
+## 原文收藏
+
+`bookmark_store.py` 以联合外键约束账号与资料、资料与片段，使用原文行 ID 关联。同一账号的一份资料中，一个片段只能有一条收藏。读取片段时仅返回当前页的收藏与备注存在标记，不返回备注原文。收藏搜索使用请求正文，限定范围中的任一文档不可访问时返回 404。原文详情和收藏写入不会把备注加入检索与提示词。
+
+在同一写事务里核对收藏版本，修改后推进资料的 `bookmark_revision`。删除文档前用 `references` 核对收藏数量、备注数量和该版本，有收藏时必须确认对应版本，防止另一个标签页刚刚写下的内容被删除。收藏版本和语义索引版本相互独立。详情与兼容边界见[收藏与备注](bookmarks.md)。
 
 ## 资料组与片段预览
 

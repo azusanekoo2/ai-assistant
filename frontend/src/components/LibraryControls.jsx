@@ -47,9 +47,24 @@ export function Modal({ children, className, titleId, onClose }) {
 
 export function RemoveDialog({ library }) {
   const [busy, setBusy] = useState(false)
+  const [acknowledged, setAcknowledged] = useState(null)
+  const [conflict, setConflict] = useState(false)
   const doc = library.removing
   const { result, loading, error, reload } = useReferences(doc.id, 0, 3)
+  const revision = result?.bookmark_revision
+  const needsReview = result?.bookmark_count > 0 && acknowledged !== revision
   const close = () => { if (!busy) library.confirmRemoval(null) }
+  const remove = async () => {
+    if (busy || loading || needsReview) return
+    setBusy(true)
+    const done = await library.remove(doc.id, revision)
+    if (done === false) {
+      setAcknowledged(null)
+      setConflict(true)
+      reload()
+    }
+    setBusy(false)
+  }
   return (
     <Modal className="w-[384px] max-w-[92vw] rounded-2xl" titleId="remove-document" onClose={close}>
       <div className="max-h-[85dvh] space-y-4 overflow-y-auto p-6">
@@ -78,14 +93,18 @@ export function RemoveDialog({ library }) {
             </>
           ) : '已保存的会话中未发现选用或引用记录')}
         </div>
+        {conflict && <p role="alert" className="text-sm text-amber-200">收藏已变化，请重新核对后再删除。</p>}
+        {result?.bookmark_count > 0 && (
+          <label className="flex items-start gap-2 text-sm leading-relaxed text-amber-200">
+            <input type="checkbox" className="mt-1 h-4 w-4 shrink-0 accent-white" checked={!needsReview}
+              disabled={busy} onChange={(e) => setAcknowledged(e.target.checked ? revision : null)} />
+            同时删除这份资料的 {result.bookmark_count} 条收藏和 {result.note_count} 条备注
+          </label>
+        )}
         {library.error && <p role="alert" className="text-sm text-rose-300">{library.error}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" disabled={busy} onClick={close} className="rounded-full px-4 py-2 text-sm hover:bg-[#383838]">取消</button>
-          <button type="button" disabled={busy || loading} className="inline-flex items-center gap-1 rounded-full bg-red-600 disabled:cursor-not-allowed disabled:opacity-50 px-4 py-2 text-sm text-white hover:bg-red-500" onClick={async () => {
-            setBusy(true)
-            await library.remove(doc.id)
-            setBusy(false)
-          }}>
+          <button type="button" disabled={busy || loading || needsReview || (conflict && !!error)} className="inline-flex items-center gap-1 rounded-full bg-red-600 disabled:cursor-not-allowed disabled:opacity-50 px-4 py-2 text-sm text-white hover:bg-red-500" onClick={remove}>
             {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}确认删除
           </button>
         </div>

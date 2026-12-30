@@ -77,7 +77,7 @@ export function identitySignal(signal) {
 
 export function authFetch(path, fallback, options = {}) {
   if (!identity?.token) throw new DOMException('请先登录', 'AbortError')
-  return request(path, fallback, options, identity)
+  return request(path, fallback, { cache: 'no-store', ...options }, identity)
 }
 
 async function authBody(path, fallback, options, read) {

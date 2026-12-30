@@ -31,6 +31,7 @@ export default function App() {
         keywordImport: Boolean(health.keyword_import),
         passageSearch: Boolean(health.passage_search),
         documentGroups: Boolean(health.document_groups),
+        bookmarks: Boolean(health.bookmarks),
         documentComparison: Boolean(health.document_comparison),
         sessionManagement: Boolean(health.session_management),
         sessionExport: Boolean(health.session_export),

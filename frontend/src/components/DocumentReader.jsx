@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, FileText, Loader2, MessageSquare, MessagesSquare, Pencil, Trash2, X } from 'lucide-react'
+import { Bookmark, Check, FileText, Loader2, MessageSquare, MessagesSquare, Pencil, Trash2, X } from 'lucide-react'
 import { focusScope } from '../documentScope'
+import BookmarkEditor from './BookmarkEditor'
 import ChunkNavigation from './ChunkNavigation'
 import CopyButton from './CopyButton'
 import RelatedConversations from './RelatedConversations'
@@ -65,8 +66,22 @@ function Filename({ doc, library, related, onRelated }) {
   )
 }
 
-export default function DocumentReader({ id, anchor, term, library, onApply, backendInfo, detail, readOnly = false }) {
+function BookmarkButton({ index, saved, onClick }) {
+  const label = !saved ? `收藏片段 ${index}` : `编辑片段 ${index} 的收藏${saved.has_note ? '（有备注）' : ''}`
+  return (
+    <button type="button" title={label} aria-label={label} onClick={onClick}
+      className={`inline-flex items-center gap-1 rounded-md px-1 py-1 hover:bg-white/10 ${saved ? 'text-amber-200' : 'text-[#C9C9C9]'}`}>
+      <Bookmark className="h-4 w-4" fill={saved ? 'currentColor' : 'none'} />
+      {saved?.has_note && <span className="hidden sm:inline">备注</span>}
+    </button>
+  )
+}
+
+export default function DocumentReader({
+  id, anchor, term, library, onApply, backendInfo, detail, readOnly = false, bookmarkVersion,
+}) {
   const [related, setRelated] = useState(false)
+  const [editing, setEditing] = useState(null)
   const [query, setQuery] = useState('')
   const [focus, setFocus] = useState(anchor)
   const [page, setPage] = useState(anchor ? pageOf(anchor) : 1)
@@ -101,7 +116,7 @@ export default function DocumentReader({ id, anchor, term, library, onApply, bac
       clearTimeout(timer)
     }
     // 同名模型切换版本后，索引模式和模型名都可能不变。以本次文档快照为准。
-  }, [id, clean, page, retry, local])
+  }, [id, clean, page, retry, local, bookmarkVersion])
 
   useEffect(() => {
     if (!scroll.current?.clientHeight || busy) return
@@ -116,7 +131,21 @@ export default function DocumentReader({ id, anchor, term, library, onApply, bac
     const { top, height } = destination.getBoundingClientRect()
     const offset = match ? (container.clientHeight - height) / 2 : 0
     container.scrollTop += top - container.getBoundingClientRect().top - offset
-  }, [result, busy, focus, detail])
+  }, [result?.chunks, busy, focus, detail])
+
+  const updateBookmark = (marker, missing) => {
+    if (missing) {
+      setRetry((n) => n + 1)
+      library.refresh()
+      return
+    }
+    setResult((prev) => {
+      if (!prev) return prev
+      const bookmarks = (prev.bookmarks || []).filter((row) => row.chunk_index !== editing)
+      if (marker) bookmarks.push(marker)
+      return { ...prev, bookmarks }
+    })
+  }
 
   if (error) {
     return (
@@ -177,9 +206,9 @@ export default function DocumentReader({ id, anchor, term, library, onApply, bac
                 key={chunk.chunk_index} ref={chunk.chunk_index === focus ? target : undefined}
                 className={`mb-2.5 rounded-2xl border px-4 py-3 ${chunk.chunk_index === focus ? 'border-[#787878] bg-[#303030]' : 'border-[#383838] bg-[#272727]'}`}
               >
-                <div className="mb-2 flex items-center justify-between text-xs text-[#B4B4B4]">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-1 text-xs text-[#B4B4B4]">
                   <span>片段 {chunk.chunk_index}</span>
-                  <div className="flex items-center gap-2">
+                  <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
                     {clean && <button type="button" className="text-[#DCDCDC] hover:underline" onClick={() => showContext(chunk.chunk_index)}>查看上下文</button>}
                     {!readOnly && backendInfo.focusLimit && (
                       <button type="button" disabled={library.locked} aria-label={`询问片段 ${chunk.chunk_index}`}
@@ -187,6 +216,10 @@ export default function DocumentReader({ id, anchor, term, library, onApply, bac
                         onClick={() => onApply(focusScope([doc], { mode: 'chunk', chunk_index: chunk.chunk_index }))}>
                         问这段
                       </button>
+                    )}
+                    {!readOnly && backendInfo.bookmarks && (
+                      <BookmarkButton index={chunk.chunk_index} saved={result.bookmarks?.find((b) => b.chunk_index === chunk.chunk_index)}
+                        onClick={() => setEditing(chunk.chunk_index)} />
                     )}
                     <CopyButton iconOnly label="复制片段" title={`复制片段 ${chunk.chunk_index}`} text={chunk.content} />
                   </div>
@@ -199,6 +232,9 @@ export default function DocumentReader({ id, anchor, term, library, onApply, bac
           </>
         )}
       </div>
+      {editing && (
+        <BookmarkEditor identity={library.identity} docId={id} index={editing} onClose={() => setEditing(null)} onChange={updateBookmark} />
+      )}
       {!related && result && (
         <ChunkNavigation key={clean} page={page} pages={pages} busy={busy} total={result.total}
           clean={clean} navigate={navigate} jump={showContext} />

@@ -73,12 +73,13 @@ export default function useDocuments({ documents: initialDocuments, pendingUploa
     queue.removed(docId)
   }
 
-  const remove = async (docId) => {
+  const remove = async (docId, bookmarkRevision) => {
     setError('')
     try {
-      await deleteDocument(docId)
+      await deleteDocument(docId, bookmarkRevision, identity)
     } catch (err) {
       if (err.name === 'AbortError') return
+      if (err.status === 409) return false
       if (err.status !== 404) {
         setError(err.message)
         return
@@ -103,7 +104,7 @@ export default function useDocuments({ documents: initialDocuments, pendingUploa
   }
 
   return {
-    documents, jobs, queue, remove, refresh, refreshing, error, rename,
+    documents, jobs, queue, remove, refresh, refreshing, error, rename, identity,
     keywordOnly, setPreferKeyword,
     panel, open, close: () => setPanel(null), removing, confirmRemoval,
     scope, missing, focus, setFocus, focusLimit, setScope, restoreScope: (history) => setScope(lastScope(history)),
