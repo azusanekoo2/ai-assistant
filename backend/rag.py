@@ -246,10 +246,11 @@ def _prepare_upload(user_id, filename, raw_bytes, keyword_only=False):
     chunks = split_text(extract_text(filename, raw_bytes))
     _, endpoint, model = get_embedding_config()
     kind = "pdf" if Path(filename).suffix.lower() == ".pdf" else "text"
-    key = upload_index.source_key(user_id, endpoint, model, kind, len(raw_bytes),
-                                  hashlib.sha256(raw_bytes).hexdigest(), keyword_only=keyword_only)
+    parts = (user_id, endpoint, model, kind, len(raw_bytes), hashlib.sha256(raw_bytes).hexdigest())
+    file_key = upload_index.source_key(*parts, keyword_only=True)
+    key = file_key if keyword_only else upload_index.source_key(*parts)
     return chunks, upload_index.Upload.prepare(
-        user_id, chunks, endpoint, model, filename=filename, source=key, keyword_only=keyword_only,
+        user_id, chunks, endpoint, model, filename=filename, source=key, file_key=file_key, keyword_only=keyword_only,
     )
 
 
@@ -305,6 +306,9 @@ async def _finish_upload(upload, chunks, filename, size, db_path):
                 raise upload_index.IndexConflict("索引配置已改变，请重新确认")
             embeddings, model = await _embed_with_renewal(chunks, upload, db_path, staging)
         if upload.upgrade_id:
+            _, current_endpoint, current_model = get_embedding_config()
+            if model != current_model or upload_index.space_id(current_endpoint, model) != upload.space:
+                raise upload_index.IndexConflict("模型配置已改变，原索引保持不变")
             return await _offload_atomic(semantic_index.publish, upload, chunks, embeddings, model, db_path)
         doc = await _offload_atomic(
             db.create_document_with_chunks,
@@ -344,10 +348,11 @@ async def ingest_document(
     return await _run_upload(upload, chunks, len(raw_bytes), db_path, enqueue)
 
 
-async def upgrade_document(user_id, doc_id, plan_id, db_path=None, *, enqueue=None):
+async def upgrade_document(user_id, doc_id, plan_id, db_path=None, *, enqueue=None, replace_existing=False):
     _, endpoint, model = get_embedding_config()
     doc, chunks, upload = await asyncio.to_thread(
         semantic_index.prepare, user_id, doc_id, plan_id, endpoint, model, EMBED_BATCH_SIZE, db_path,
+        replace_existing=replace_existing,
     )
     if upload is None:
         return doc

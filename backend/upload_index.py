@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS document_uploads (
     upload_id TEXT,
     upgrade_id TEXT REFERENCES documents(id) ON DELETE CASCADE,
     source_key TEXT,
+    file_key TEXT,
     pending_filename TEXT,
     total_chunks INTEGER NOT NULL DEFAULT 0,
     processed_chunks INTEGER NOT NULL DEFAULT 0,
@@ -35,7 +36,7 @@ CREATE TABLE IF NOT EXISTS document_uploads (
 
 # 公开查询 ID 与指纹、写入租约分离。完成时保留，失败或被接管时失效。
 _LOOKUP = """
-    SELECT u.upload_id, u.doc_id, u.upgrade_id, u.expires_at, u.source_key, u.total_chunks, u.processed_chunks,
+    SELECT u.upload_id, u.doc_id, u.upgrade_id, u.expires_at, u.source_key, u.file_key, u.total_chunks, u.processed_chunks,
            d.filename, d.file_size, d.chunk_count,
            d.embedding_model, d.index_mode, d.created_at
     FROM document_uploads u LEFT JOIN documents d
@@ -48,7 +49,7 @@ def initialize(conn: sqlite3.Connection) -> None:
     conn.execute(SCHEMA)
     columns = {r["name"] for r in conn.execute("PRAGMA table_info(document_uploads)")}
     for name, definition in {
-        "upload_id": "TEXT", "source_key": "TEXT",
+        "upload_id": "TEXT", "source_key": "TEXT", "file_key": "TEXT",
         "upgrade_id": "TEXT REFERENCES documents(id) ON DELETE CASCADE", "pending_filename": "TEXT",
         "total_chunks": "INTEGER NOT NULL DEFAULT 0", "processed_chunks": "INTEGER NOT NULL DEFAULT 0",
         "started_at": "REAL",
@@ -210,16 +211,20 @@ class Upload:
     filename: str | None = None
     source: str | None = None
     upgrade_id: str | None = None
+    # 中性摘要也绑定账号与解析器，切换向量服务后可重算预检键，不保存原始文件。
+    file_key: str | None = None
+    previous_index: tuple[str, int] | None = None
 
     @classmethod
     def prepare(cls, user_id, chunks, endpoint, model, *, filename=None, source=None, keyword_only=False,
-                upgrade_id=None):
+                upgrade_id=None, file_key=None, previous_index=None):
         # 按实际发给模型的有序切片计算，保留切片边界，排除文件名和密钥。
         digest = (content_fingerprint(chunks) if keyword_only
                   else fingerprint(endpoint, model, chunks))
         space = None if keyword_only else space_id(endpoint, model)
         return cls(user_id, digest, uuid.uuid4().hex, space, len(chunks),
-                   filename=filename, source=source, upgrade_id=upgrade_id)
+                   filename=filename, source=source, upgrade_id=upgrade_id,
+                   file_key=file_key, previous_index=previous_index)
 
     @property
     def key(self):
@@ -233,9 +238,9 @@ class Upload:
             raise IndexConflict("已有相同内容的语义索引，当前资料保持不变")
         if row and row["expires_at"] > now and row["upgrade_id"] != self.upgrade_id:
             raise IndexConflict("相同内容正在上传，请在完成后检查资料库")
-        if not conn.execute(
-            "SELECT 1 FROM documents WHERE user_id = ? AND id = ? AND index_mode = 'keyword'",
-            (self.user_id, self.upgrade_id),
+        if not self.previous_index or not conn.execute(
+            "SELECT 1 FROM documents WHERE user_id = ? AND id = ? AND index_mode = ? AND index_revision = ?",
+            (self.user_id, self.upgrade_id, *self.previous_index),
         ).fetchone():
             raise IndexConflict("资料状态已变化，请重新打开")
         conn.execute(
@@ -259,12 +264,13 @@ class Upload:
             self._guard_upgrade(conn, row, now)
         if row:
             if row["doc_id"] is not None:
-                if self.source and not row["source_key"]:
-                    # 旧版索引在服务端重新解析过文件且切片指纹相同时才补记摘要。
+                if self.source and (not row["source_key"] or (self.file_key and not row["file_key"])):
+                    # 旧版索引只在服务端重算切片且指纹相同时补记摘要，不改首份预检键。
                     conn.execute(
-                        """UPDATE document_uploads SET source_key = ?
-                           WHERE user_id = ? AND fingerprint = ? AND doc_id = ? AND source_key IS NULL""",
-                        (self.source, *self.key, row["doc_id"]),
+                        """UPDATE document_uploads SET source_key = COALESCE(source_key, ?),
+                                  file_key = COALESCE(file_key, ?)
+                           WHERE user_id = ? AND fingerprint = ? AND doc_id = ?""",
+                        (self.source, self.file_key, *self.key, row["doc_id"]),
                     )
                 return _document(row, self.user_id)
             if row["expires_at"] > now:
@@ -273,16 +279,16 @@ class Upload:
         # 并发首次认领或接管过期任务时，最终归属由原子写入决定。
         changed = conn.execute(
             """INSERT INTO document_uploads(
-                   user_id, fingerprint, owner, expires_at, upload_id, source_key,
+                   user_id, fingerprint, owner, expires_at, upload_id, source_key, file_key,
                    pending_filename, total_chunks, started_at, upgrade_id
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(user_id, fingerprint) DO UPDATE SET
                    owner = excluded.owner, expires_at = excluded.expires_at,
-                   upload_id = excluded.upload_id, source_key = excluded.source_key,
+                   upload_id = excluded.upload_id, source_key = excluded.source_key, file_key = excluded.file_key,
                    pending_filename = excluded.pending_filename, total_chunks = excluded.total_chunks,
                    started_at = excluded.started_at, processed_chunks = 0, upgrade_id = excluded.upgrade_id
                WHERE doc_id IS NULL AND expires_at <= ?""",
-            (*self.key, self.owner, now + LEASE_SECONDS, self.upload_id, self.source,
+            (*self.key, self.owner, now + LEASE_SECONDS, self.upload_id, self.source, self.file_key,
              self.filename, self.total_chunks, now, self.upgrade_id, now),
         ).rowcount
         if not changed:

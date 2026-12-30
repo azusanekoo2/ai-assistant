@@ -217,7 +217,7 @@ def read_chunks(user_id, doc_id, *, endpoint, model, page=1, size=6, query="", d
             conn.execute("BEGIN")
         row = conn.execute(
             """SELECT id, filename, file_size, chunk_count, embedding_model, index_mode, created_at,
-                      embedding_space FROM documents WHERE user_id = ? AND id = ?""",
+                      embedding_space, index_revision FROM documents WHERE user_id = ? AND id = ?""",
             (user_id, doc_id),
         ).fetchone()
         if not row:

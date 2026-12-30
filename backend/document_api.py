@@ -134,11 +134,13 @@ async def _ingest(file, user_id, *, keyword_only, enqueue=None):
 
 
 class UpgradeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     confirmed: StrictBool
+    replace_existing: StrictBool = False
     plan_id: str = Field(pattern="^[a-f0-9]{64}$")
 
 
-@router.post("/api/documents/{doc_id}/semantic", summary="确认将关键词资料原位升级为语义检索")
+@router.post("/api/documents/{doc_id}/semantic", summary="确认启用语义检索或替换不兼容的旧索引")
 async def enable_semantic(
     doc_id: str, req: UpgradeRequest, background_tasks: BackgroundTasks, prefer: str = Header(default=""),
     current_user: dict = Depends(auth.get_current_user),
@@ -146,7 +148,9 @@ async def enable_semantic(
     if not req.confirmed:
         raise HTTPException(status_code=400, detail="启用语义检索前请确认向量服务调用")
     enqueue = background_tasks.add_task if prefer.strip().lower() == "respond-async" else None
-    return await _respond(rag.upgrade_document(current_user["id"], doc_id, req.plan_id, enqueue=enqueue))
+    return await _respond(rag.upgrade_document(
+        current_user["id"], doc_id, req.plan_id, enqueue=enqueue, replace_existing=req.replace_existing,
+    ))
 
 
 async def _respond(operation):
@@ -224,11 +228,12 @@ def read_document(
     if not result:
         raise HTTPException(status_code=404, detail="文档不存在或已被删除")
     doc = result["document"]
-    if doc["index_mode"] == "keyword" and rag.is_embedding_configured():
-        result["semantic_upgrade"] = semantic_index.plan(
-            current_user["id"], doc, endpoint, model, rag.EMBED_BATCH_SIZE,
+    if not doc["index_compatible"] and rag.is_embedding_configured():
+        replace = doc["index_mode"] == "hybrid"
+        result["semantic_rebuild" if replace else "semantic_upgrade"] = semantic_index.plan(
+            current_user["id"], doc, endpoint, model, rag.EMBED_BATCH_SIZE, replace_existing=replace,
         )
-    return result
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/api/documents/{doc_id}/references", summary="按文档 ID 查询曾经选中或引用它的本人会话")
