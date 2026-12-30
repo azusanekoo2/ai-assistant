@@ -2,14 +2,17 @@
 
 from typing import Literal
 
+import anyio
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Query, UploadFile
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 import auth
 import db
+from document_focus import DocumentIds
 import document_store
 import rag
+import retrieval
 import semantic_index
 import session_store
 import upload_index
@@ -31,6 +34,46 @@ def list_documents(current_user: dict = Depends(auth.get_current_user)):
 @router.get("/api/documents/duplicates", summary="只读检查当前账号中片段完全相同的资料")
 def duplicates(current_user: dict = Depends(auth.get_current_user)):
     return JSONResponse(document_store.duplicate_groups(current_user["id"]), headers={"Cache-Control": "no-store"})
+
+
+def selected_ids(ids):
+    return list(dict.fromkeys(ids)) if ids is not None else None
+
+
+def owned_selection(user_id, document_ids):
+    """模型请求前核对整个范围。无效选择统一报错，绝不回退为全库检索。"""
+    docs = db.list_documents(user_id, document_ids=document_ids)
+    if not document_ids or len(docs) != len(document_ids):
+        raise HTTPException(status_code=404, detail="所选资料不可用，请重新选择")
+    return [{"id": doc["id"], "filename": doc["filename"]} for doc in docs]
+
+
+class PassageQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    query: str = Field(min_length=1, max_length=240)
+    document_ids: DocumentIds | None = None
+    use_semantic: StrictBool = False
+    limit: int = Field(default=8, strict=True, ge=1, le=12)
+
+
+@router.post("/api/documents/retrieve", summary="在本人资料中按相关度查找片段，不生成回答")
+async def retrieve_passages(req: PassageQuery, current_user: dict = Depends(auth.get_current_user)):
+    user_id = current_user["id"]
+    ids = selected_ids(req.document_ids)
+    if ids is not None:
+        await anyio.to_thread.run_sync(owned_selection, user_id, ids)
+    hits, state = await rag.search_passages(
+        user_id, req.query, req.limit, document_ids=ids, use_semantic=req.use_semantic,
+    )
+    terms = retrieval.tokenize(req.query)
+    for hit in hits:
+        # 不把内部融合分数展示成置信度。保留原文和有实际重合的词，方便核对。
+        hit["matched_terms"] = sorted(terms & retrieval.tokenize(hit["content"]), key=req.query.lower().find)[:12]
+        if hit.get("match_mode") != "keyword":
+            hit["match_mode"] = "hybrid" if hit["matched_terms"] else "semantic"
+        for key in ("score", "keyword_score", "vector_score"):
+            hit.pop(key, None)
+    return JSONResponse({"hits": hits, "semantic": state}, headers={"Cache-Control": "no-store"})
 
 
 class FileDigest(BaseModel):

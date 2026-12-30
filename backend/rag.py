@@ -399,19 +399,42 @@ async def hybrid_search(
     *, document_ids: list[str] | None = None,
 ) -> list[dict]:
     """仅在本账户存在兼容索引时请求模型。向量不可用时保留关键词检索。"""
+    hits, _ = await search_passages(
+        user_id, query, top_k, db_path, document_ids=document_ids, use_semantic=True,
+    )
+    return hits
+
+
+async def search_passages(
+    user_id: str,
+    query: str,
+    top_k: int,
+    db_path: Path | None = None,
+    *, document_ids: list[str] | None = None,
+    use_semantic: bool = False,
+) -> tuple[list[dict], str]:
+    """对话与资料库共用排序，显式给出查询向量是否可用。纯关键词请求不访问模型。"""
     if not query.strip() or top_k <= 0:
-        return []
+        return [], "not_requested"
     _, endpoint, model = get_embedding_config()
     space = upload_index.space_id(endpoint, model)
     vector = None
-    if await asyncio.to_thread(document_store.has_vectors, user_id, endpoint, model, db_path, document_ids):
-        try:
-            vectors, response_model = await embed_texts([query])
-            if len(vectors) == 1 and model == response_model:
-                vector = checked_vector(vectors[0])
-        except (OpenAIError, InvalidEmbedding, RuntimeError, OSError):
-            # 不回显供应商请求体、密钥或错误全文。取消信号仍正常向上传递。
-            pass
-    return await asyncio.to_thread(
+    state = "not_requested"
+    if use_semantic:
+        state = "no_compatible_index"
+        if await asyncio.to_thread(document_store.has_vectors, user_id, endpoint, model, db_path, document_ids):
+            state = "unavailable"
+            try:
+                vectors, response_model = await embed_texts([query])
+                if len(vectors) == 1 and model == response_model:
+                    vector = checked_vector(vectors[0])
+                    state = "ready"
+            except EmbeddingNotConfigured:
+                state = "not_configured"
+            except (OpenAIError, InvalidEmbedding, RuntimeError, OSError):
+                # 不回显供应商请求体、密钥或错误全文。取消信号仍正常向上传递。
+                pass
+    hits = await asyncio.to_thread(
         retrieval.search, user_id, query, vector, space, model, top_k, db_path, document_ids,
     )
+    return hits, state

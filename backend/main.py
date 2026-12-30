@@ -1,7 +1,6 @@
 """个人 AI 知识助手 FastAPI 入口：认证、会话、知识库、流式多工具对话与静态前端托管。"""
 
 from contextlib import asynccontextmanager
-from typing import Annotated
 import os
 import sqlite3
 from pathlib import Path
@@ -29,7 +28,7 @@ import rag
 import document_api
 import document_store
 import document_focus
-from document_focus import Focus, MAX_SELECTED_DOCUMENTS
+from document_focus import DocumentIds, Focus, MAX_SELECTED_DOCUMENTS
 
 # 重新导出供 evals / tests 兼容引用
 MAX_TOOL_ROUNDS = agent.MAX_TOOL_ROUNDS
@@ -100,9 +99,7 @@ class ChatRequest(BaseModel):
     session_id: str | None = Field(default=None)
     mode: str = Field(default="fast")
     document_focus: Focus | None = None
-    document_ids: list[Annotated[str, Field(min_length=1, max_length=128)]] | None = Field(
-        default=None, min_length=1, max_length=MAX_SELECTED_DOCUMENTS
-    )
+    document_ids: DocumentIds | None = None
 
 
 class ApprovalDecisionRequest(BaseModel):
@@ -144,6 +141,7 @@ def health_check():
         "deep_model": deep_model,
         "embedding_configured": rag.is_embedding_configured(),
         "keyword_import": True,
+        "passage_search": True,
         "embedding_model": embedding_model,
         "max_selected_documents": MAX_SELECTED_DOCUMENTS,
         "max_focus_excerpts": document_focus.MAX_EXCERPTS,
@@ -321,7 +319,7 @@ async def chat_stream_endpoint(
 
 
 def _validate_turn(req, user_id):
-    document_ids = list(dict.fromkeys(req.document_ids)) if req.document_ids is not None else None
+    document_ids = document_api.selected_ids(req.document_ids)
     scope = []
     excerpts = None
     if req.document_focus is not None:
@@ -332,11 +330,7 @@ def _validate_turn(req, user_id):
             raise HTTPException(status_code=404, detail="所选资料或片段不可用，请重新选择")
         scope, excerpts = result
     elif document_ids is not None:
-        docs = db.list_documents(user_id, document_ids=document_ids)
-        if len(docs) != len(document_ids):
-            # 不暴露哪一个 ID 属于其他用户，也不在选择失效时回退到全库。
-            raise HTTPException(status_code=404, detail="所选资料不可用，请重新选择")
-        scope = [{"id": d["id"], "filename": d["filename"]} for d in docs]
+        scope = document_api.owned_selection(user_id, document_ids)
 
     session = None
     if req.session_id:

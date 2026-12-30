@@ -10,6 +10,10 @@ from storage import get_conn
 
 MAX_SELECTED_DOCUMENTS = 10
 MAX_EXCERPTS = 12
+DocumentIds = Annotated[
+    list[Annotated[str, Field(min_length=1, max_length=128)]],
+    Field(min_length=1, max_length=MAX_SELECTED_DOCUMENTS),
+]
 
 SYSTEM_PROMPT = (
     "你是中文资料助手。最后一条用户消息是 JSON，question 是用户提问，"
