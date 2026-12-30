@@ -80,13 +80,19 @@ export function authFetch(path, fallback, options = {}) {
   return request(path, fallback, options, identity)
 }
 
-export async function authJson(path, fallback, options) {
+async function authBody(path, fallback, options, read) {
   const session = identity
   const response = await authFetch(path, fallback, options)
-  const data = await response.json()
+  const data = await read(response)
   ensureCurrent(session, options?.signal)
   return data
 }
+
+export const authJson = (path, fallback, options) =>
+  authBody(path, fallback, options, (response) => response.json())
+
+export const authBlob = (path, fallback, options) =>
+  authBody(path, fallback, options, (response) => response.blob())
 
 // 搜索词不进入 URL 或标准访问日志。失败时禁止回退到携带原文的 GET。
 export function privateQuery(path, fallback, body, signal) {

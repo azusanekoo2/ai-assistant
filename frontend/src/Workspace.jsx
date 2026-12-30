@@ -130,7 +130,8 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
       {library.removing && <RemoveDialog library={library} />}
       {managing && (
         <Suspense fallback={null}>
-          <SessionDialog session={managing} canEdit={backendInfo.sessionManagement || Boolean(managing.revision)}
+          <SessionDialog session={managing} canExport={backendInfo.sessionExport}
+            canEdit={backendInfo.sessionManagement || Boolean(managing.revision)}
             generating={isStreaming && currentSessionId === managing.id} hasDraft={history.hasDraft(managing.id)}
             onSaved={sessionSaved} onDeleted={sessionDeleted} onRefresh={sessionList.refresh}
             onClose={() => setManaging(null)} />

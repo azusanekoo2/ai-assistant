@@ -266,6 +266,7 @@ def verify():
         assert diff["has_more"] and len(diff["rows"]) == 6 and diff["rows"][0]["left"]["content"] == "evidence"
         assert EmbeddingServer.calls == 3 and EmbeddingServer.chats == 0
         session = check_chat(user, other, doc["id"])
+        api(f"/api/sessions/{session}/export?format=json", token=other, expected=404)
         overview = {"message": "请概括", "document_ids": [upgraded], "document_focus": {"mode": "overview"}}
         events = api("/api/chat", overview, token=user)
         assert len(events[1]["sources"]) == 12 and events[1]["sources"][-1]["sampled"]
@@ -308,6 +309,12 @@ def verify():
         assert len(messages) == 2 and messages[0]["document_scope"][0]["id"] == doc_id
         assert messages[1]["sources"][0]["doc_id"] == doc_id
         assert messages[1]["trace"]["parent_message_id"] == messages[0]["id"]
+        export = f"/api/sessions/{session}/export?format=json&revision={info['revision']}"
+        clean = api(export, token=user)["messages"]
+        assert len(clean) == 2 and all("trace" not in m and "sources" not in m for m in clean)
+        cited = api(export + "&include_sources=true", token=user)["messages"]
+        assert cited[1]["sources"][0]["content"] == "evidence"
+        assert doc_id not in json.dumps(cited)
         links = api("/api/documents/" + doc_id + "/references", token=user)
         assert links["total"] == links["questions"] == links["answers"] == links["group_count"] == 1
         verify_group(user, group_id, doc_id, upgraded)
@@ -317,7 +324,7 @@ def verify():
         copy = api("/api/documents", b"evidence", token=user, upload=True)
         assert copy["reused"] and copy["id"] == doc_id and EmbeddingServer.calls == 0
         assert EmbeddingServer.chats == 0
-        print("PASS persistent documents, groups, pinned title, citation and trace after restart, zero new model requests")
+        print("PASS persistent documents, groups, pinned title, export, citation and trace after restart, zero new model requests")
 
 
 with ThreadingHTTPServer(("127.0.0.1", 9193), EmbeddingServer) as server:

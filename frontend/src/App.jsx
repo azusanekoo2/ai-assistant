@@ -33,6 +33,7 @@ export default function App() {
         documentGroups: Boolean(health.document_groups),
         documentComparison: Boolean(health.document_comparison),
         sessionManagement: Boolean(health.session_management),
+        sessionExport: Boolean(health.session_export),
         embeddingModel: health.embedding_model || '',
       })
     } catch {

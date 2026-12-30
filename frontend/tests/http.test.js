@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { authFetch, authJson, setStoredToken, setUnauthorizedHandler, getStoredToken } from '../src/api/http.js'
-import { fetchSessions } from '../src/api/chat.js'
+import { exportSession, fetchSessions } from '../src/api/chat.js'
 import {
   compareDocuments, readChunks, retrievePassages, searchDocuments, upgradeDocument, uploadDocument,
 } from '../src/api/documents.js'
@@ -239,4 +239,49 @@ test('a late comparison page cannot appear under a new identity', async () => {
   assert.ok(signal.aborted)
   pending.resolve({ rows: [{ left: { content: 'first account only' } }] })
   await assert.rejects(request, { name: 'AbortError' })
+})
+
+test('export requests a private attachment for the checked revision and rejects unexpected results', async () => {
+  setStoredToken('active')
+  let requests = 0
+  globalThis.fetch = async (path, options) => {
+    assert.equal(path, '/api/sessions/doc%2Fid/export?format=txt&revision=3&include_sources=false')
+    assert.equal(options.cache, 'no-store')
+    assert.equal(options.headers.get('Authorization'), 'Bearer active')
+    requests++
+    if (requests === 1) return new Response('导出正文', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
+    if (requests === 2) return new Response('<html></html>', { headers: { 'Content-Type': 'text/html' } })
+    if (requests === 3) return new Response('')
+    return Response.json({ detail: '对话已更新' }, { status: 409 })
+  }
+  const load = () => exportSession('doc/id', 3, 'txt', false)
+  assert.equal(await (await load()).text(), '导出正文')
+  await assert.rejects(load(), /导出内容无效/)
+  await assert.rejects(load(), /导出内容无效/)
+  await assert.rejects(load(), { status: 409 })
+  await assert.rejects(exportSession('doc/id', 3, 'html'), /请刷新对话信息/)
+  await assert.rejects(exportSession('doc/id', undefined, 'txt'), /请刷新对话信息/)
+  assert.equal(requests, 4)
+})
+
+test('cancelling or switching account while receiving a file cannot finish an old download', async () => {
+  for (const action of ['cancel', 'switch', 'other tab', 'same token, new login']) {
+    setStoredToken('owner')
+    const pending = Promise.withResolvers()
+    const received = Promise.withResolvers()
+    const controller = new AbortController()
+    globalThis.fetch = async (path, options) => {
+      assert.equal(path, '/api/sessions/id/export?format=json&revision=9&include_sources=true')
+      return { ok: true, blob() { received.resolve(options.signal); return pending.promise } }
+    }
+    const result = exportSession('id', 9, 'json', true, controller.signal)
+    const signal = await received.promise
+    if (action === 'cancel') controller.abort()
+    if (action === 'switch') setStoredToken('another')
+    if (action === 'other tab') store.set('ai_assistant_token', 'new')
+    if (action === 'same token, new login') setStoredToken('owner')
+    if (action !== 'other tab') assert.ok(signal.aborted)
+    pending.resolve(new Blob(['{"messages":[]}'], { type: 'application/json' }))
+    await assert.rejects(result, { name: 'AbortError' })
+  }
 })

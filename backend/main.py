@@ -147,6 +147,7 @@ def health_check():
         "document_groups": True,
         "document_comparison": True,
         "session_management": True,
+        "session_export": True,
         "embedding_model": embedding_model,
         "max_selected_documents": MAX_SELECTED_DOCUMENTS,
         "max_focus_excerpts": document_focus.MAX_EXCERPTS,

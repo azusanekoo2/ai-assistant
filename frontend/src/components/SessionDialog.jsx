@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import { Loader2, Pin, Trash2, X } from 'lucide-react'
 import { deleteSession, editSession, fetchSessionDetails } from '../api/chat'
+import SessionExport from './SessionExport'
 import { iconButton, Modal, primary } from './LibraryControls'
 
 export default function SessionDialog({
-  session, canEdit, hasDraft, generating, onSaved, onDeleted, onClose, onRefresh,
+  session, canEdit, canExport, hasDraft, generating, onSaved, onDeleted, onClose, onRefresh,
 }) {
   const [details, setDetails] = useState(null)
   const [title, setTitle] = useState('')
   const [pinned, setPinned] = useState(false)
   const [removing, setRemoving] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const [error, setError] = useState(null)
   const [retry, setRetry] = useState(0)
   const active = useRef(null)
@@ -20,6 +22,7 @@ export default function SessionDialog({
     const controller = new AbortController()
     active.current = controller
     setDetails(null)
+    setExporting(false)
     setError(null)
     setRemoving(false)
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)])
@@ -40,14 +43,15 @@ export default function SessionDialog({
 
   const stale = error?.status === 409 || error?.status === 404
   const changed = details && (title.trim() !== details.title || pinned !== details.pinned)
-  const canSave = !saving && !stale && !generating && title.trim() && changed
+  const busy = saving || exporting || generating
+  const canSave = !busy && !stale && title.trim() && changed
   const close = () => {
     if (saving) return
     if (removing) setRemoving(false)
     else onClose()
   }
   const save = async (remove) => {
-    if (saving || generating || stale || !details || (!remove && !canSave)) return
+    if (busy || stale || !details || (!remove && !canSave)) return
     const controller = active.current
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
     setSaving(true)
@@ -81,7 +85,7 @@ export default function SessionDialog({
         {error && (
           <p role="alert" className="text-sm leading-relaxed text-amber-200">
             {error.status ? error.message : '连接中断，请刷新核对最新对话。'}
-            {error.status !== 404 && <button type="button" className="ml-2 underline" disabled={saving}
+            {error.status !== 404 && <button type="button" className="ml-2 underline" disabled={saving || exporting}
               onClick={() => setRetry((v) => v + 1)}>刷新对话信息</button>}
           </p>
         )}
@@ -111,18 +115,22 @@ export default function SessionDialog({
                         <span>对话标题</span><span>{details.message_count} 条消息</span>
                       </label>
                       <input id="session-name" aria-label="对话标题" value={title} maxLength={80} autoFocus
-                        onChange={(e) => setTitle(e.target.value)} disabled={saving || generating}
+                        onChange={(e) => setTitle(e.target.value)} disabled={busy}
                         className="w-full rounded-xl border border-[#555] bg-[#2F2F2F] px-3 py-2.5 text-sm focus:border-[#AFAFAF] focus:outline-none" />
                     </div>
                     <label className="flex items-center gap-2 text-sm">
                       <input type="checkbox" checked={pinned} onChange={(e) => setPinned(e.target.checked)}
-                        disabled={saving || generating} className="h-4 w-4 accent-white" />
+                        disabled={busy} className="h-4 w-4 accent-white" />
                       <Pin className="h-3.5 w-3.5 text-[#B4B4B4]" />置顶对话
                     </label>
                   </>
                 ) : <p className="break-all text-sm text-[#D4D4D4]">{details.title}</p>}
+                {canExport && details.revision && (
+                  <SessionExport key={details.revision} session={details} changed={changed} disabled={saving || generating || stale}
+                    setExporting={setExporting} onConflict={(err) => { setError(err); onRefresh() }} />
+                )}
                 <div className="flex items-center justify-between gap-2">
-                  <button type="button" disabled={saving || generating || stale}
+                  <button type="button" disabled={busy || stale}
                     className="inline-flex items-center gap-1.5 rounded-xl px-2 py-2 text-sm text-rose-300 hover:bg-white/5 disabled:opacity-50"
                     onClick={() => setRemoving(true)}>
                     <Trash2 className="h-4 w-4" />删除对话

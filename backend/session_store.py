@@ -1,5 +1,6 @@
 """始终在用户会话的范围内读写历史、引用、Trace 和用量。"""
 
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import sqlite3
@@ -238,36 +239,58 @@ def add_message(
     }
 
 
-def _row_to_message(row: sqlite3.Row) -> dict:
-    """将数据库消息行格式化为前端友好的字典（解析 sources_json、trace_json 与 Token 统计）。"""
-    sources = []
-    if row["sources_json"]:
+def _field(row, field, kind, default):
+    """兼容旧库缺失、损坏或类型异常的可选 JSON 字段。"""
+    if field in row.keys() and row[field]:
         try:
-            sources = json.loads(row["sources_json"])
-        except json.JSONDecodeError:
-            sources = []
-    trace = None
-    if "trace_json" in row.keys() and row["trace_json"]:
-        try:
-            trace = json.loads(row["trace_json"])
-        except json.JSONDecodeError:
-            trace = None
-    try:
-        document_scope = json.loads(row["scope_json"] or "[]")
-    except json.JSONDecodeError:
-        document_scope = []
+            value = json.loads(row[field])
+            if isinstance(value, kind):
+                return value
+        except (ValueError, TypeError, RecursionError):
+            pass
+    return default
+
+
+def _message_fields(row):
     return {
-        "id": row["id"],
-        "session_id": row["session_id"],
         "role": row["role"],
         "content": row["content"],
-        "sources": sources,
-        "document_scope": document_scope,
-        "trace": trace,
+        "created_at": row["created_at"],
+        "sources": _field(row, "sources_json", list, []),
+        "document_scope": _field(row, "scope_json", list, []),
+        "trace": _field(row, "trace_json", dict, None),
+    }
+
+
+def _row_to_message(row: sqlite3.Row) -> dict:
+    return {
+        **_message_fields(row),
+        "id": row["id"],
+        "session_id": row["session_id"],
         "prompt_tokens": int(row["prompt_tokens"] or 0),
         "completion_tokens": int(row["completion_tokens"] or 0),
-        "created_at": row["created_at"],
     }
+
+
+@contextmanager
+def export_snapshot(user_id, session_id, revision, *, include_sources=False, db_path=None):
+    """同一快照内校验归属和版本、读取元数据及全部消息。默认不查资料范围和引用文本。"""
+    with get_conn(db_path) as conn:
+        conn.execute("BEGIN")
+        info = _details(conn, user_id, session_id)
+        if info is None:
+            yield None
+            return
+        if revision is not None and revision != info["revision"]:
+            raise SessionChanged
+        extra = ", m.sources_json, m.scope_json" if include_sources else ""
+        rows = conn.execute(
+            f"""SELECT m.role, m.content, m.created_at, m.trace_json{extra}
+                FROM messages m JOIN sessions s ON s.id = m.session_id
+                WHERE s.user_id = ? AND s.id = ? ORDER BY m.id""",
+            (user_id, session_id),
+        )
+        yield info, (_message_fields(row) for row in rows)
 
 
 def _history(conn, user_id, session_id, *, limit, before_id=None, after_id=None):

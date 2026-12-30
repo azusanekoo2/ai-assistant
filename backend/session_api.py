@@ -1,11 +1,14 @@
 """当前账号的会话列表、标题与置顶管理、历史消息分页。"""
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 import auth
 import db
+import session_export
 import session_store
 
 router = APIRouter(tags=["会话"])
@@ -79,6 +82,27 @@ def delete_session(
     if not deleted:
         raise HTTPException(status_code=404, detail="会话不存在或已被删除")
     return _private({"deleted": True, "id": session_id})
+
+
+@router.get("/api/sessions/{session_id}/export", summary="下载本人已保存的单次对话")
+def export_session(
+    session_id: str,
+    fmt: Literal["txt", "json"] = Query(default="txt", alias="format"),
+    revision: int | None = Query(default=None, ge=1),
+    include_sources: bool = False,
+    current_user: dict = Depends(auth.get_current_user),
+):
+    try:
+        response = session_export.prepare(
+            current_user["id"], session_id, revision=revision, fmt=fmt, include_sources=include_sources,
+        )
+    except session_store.SessionChanged as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except OSError:
+        raise HTTPException(status_code=503, detail="暂时无法生成导出文件，请稍后重试") from None
+    if response is None:
+        raise HTTPException(status_code=404, detail="会话不存在或已被删除")
+    return response
 
 
 @router.get("/api/sessions/{session_id}/messages", summary="获取当前用户指定会话的历史消息")
