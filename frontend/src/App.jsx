@@ -14,11 +14,15 @@ export default function App() {
   const [account, setAccount] = useState(null)
   const [backendInfo, setBackendInfo] = useState({ status: 'checking' })
   const version = useRef(0)
+  const healthVersion = useRef(0)
 
   const loadHealth = async () => {
+    const request = ++healthVersion.current
     try {
       const health = await checkBackendHealth()
+      if (request !== healthVersion.current) return
       setBackendInfo({
+        registration: health.registration ?? 'open',
         status: health.key_configured ? 'ok' : 'no_key',
         model: health.model || 'deepseek-chat',
         maxSelected: health.max_selected_documents,
@@ -28,7 +32,7 @@ export default function App() {
         embeddingModel: health.embedding_model || '',
       })
     } catch {
-      setBackendInfo({ status: 'offline' })
+      if (request === healthVersion.current) setBackendInfo({ status: 'offline' })
     }
   }
 
@@ -37,6 +41,7 @@ export default function App() {
     setAccount(null)
     setNotice(detail)
     setChecking(false)
+    loadHealth()
   }
 
   const logout = () => {
@@ -100,6 +105,7 @@ export default function App() {
     restore()
     return () => {
       version.current++
+      healthVersion.current++
       bindIdentity('')
       window.removeEventListener('storage', onStorage)
       setUnauthorizedHandler(null)
@@ -119,6 +125,8 @@ export default function App() {
       <AuthPage
         key={version.current}
         backendStatus={backendInfo.status}
+        registration={backendInfo.registration}
+        refreshHealth={loadHealth}
         initialNotice={notice}
         onRetry={getStoredToken() ? restore : null}
         onAuthSuccess={(data) => load(setStoredToken(data.token), data)}

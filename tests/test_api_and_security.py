@@ -8,6 +8,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent / "backend"
 if str(BACKEND_DIR) not in sys.path:
@@ -18,6 +19,7 @@ from fastapi.testclient import TestClient
 
 class TestBackendApiAndSecurity(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(os.environ, REGISTRATION_MODE="open", PYTHON_DOTENV_DISABLED="1"))
         self._tmpdir = tempfile.TemporaryDirectory()
         self.tmp_db = Path(self._tmpdir.name) / "test.db"
         os.environ["DB_PATH"] = str(self.tmp_db)

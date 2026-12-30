@@ -9,12 +9,14 @@ from pathlib import Path
 import anyio
 import uvicorn
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from openai import AsyncOpenAI
-from pydantic import BaseModel, Field, StrictBool
+from pydantic import BaseModel, Field, SecretStr, StrictBool
 
 import agent
 from approval import approval_manager
@@ -78,7 +80,19 @@ app.add_middleware(
 
 class AuthRequest(BaseModel):
     username: str = Field(..., min_length=1, max_length=64)
-    password: str = Field(..., min_length=1, max_length=128)
+    password: SecretStr = Field(..., min_length=1, max_length=128)
+
+
+class RegistrationRequest(AuthRequest):
+    invite_code: SecretStr = Field(default=SecretStr(""), max_length=128)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    # FastAPI 默认会在错误详情中附带原始输入。认证请求中可能含密码和邀请码。
+    if request.scope.get("endpoint") in (register, login):
+        return JSONResponse({"detail": "账号信息格式不正确，请检查后重试"}, status_code=422)
+    return await request_validation_exception_handler(request, exc)
 
 
 class ChatRequest(BaseModel):
@@ -112,7 +126,7 @@ def get_deepseek_client() -> tuple[AsyncOpenAI, str]:
 
 
 @app.get("/api/health", summary="健康检查")
-async def health_check():
+def health_check():
     """匿名可访问，供容器与云平台健康探针使用（不暴露密钥值）。"""
     api_key = os.getenv("DEEPSEEK_API_KEY", "").strip()
     key_ready = bool(api_key) and ("请替换" not in api_key)
@@ -120,8 +134,10 @@ async def health_check():
     default_model = os.getenv("DEEPSEEK_MODEL", "deepseek-flash").strip() or "deepseek-flash"
     fast_model, _ = chat_stream.resolve_chat_model("fast", default_model)
     deep_model, _ = chat_stream.resolve_chat_model("deep", default_model)
+    mode = auth.registration_mode()
     return {
         "status": "ok",
+        "registration": "invite" if mode == "single" else mode,
         "key_configured": key_ready,
         "model": fast_model,
         "fast_model": fast_model,
@@ -139,10 +155,11 @@ async def health_check():
 
 
 @app.post("/api/auth/register", summary="注册新账号并签发 JWT")
-def register(req: AuthRequest):
+def register(req: RegistrationRequest):
+    first_only = auth.authorize_registration(req.invite_code.get_secret_value())
     try:
         username = auth.validate_username(req.username)
-        password = auth.validate_password(req.password)
+        password = auth.validate_password(req.password.get_secret_value())
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
@@ -154,8 +171,12 @@ def register(req: AuthRequest):
 
     password_hash = auth.hash_password(password)
     try:
-        user = db.create_user(username=username, password_hash=password_hash)
-    except sqlite3.IntegrityError:
+        user = db.create_user(username=username, password_hash=password_hash, first_only=first_only)
+    except db.RegistrationClosed:
+        raise HTTPException(status_code=403, detail=auth.REGISTRATION_CLOSED)
+    except sqlite3.IntegrityError as exc:
+        if exc.sqlite_errorcode != sqlite3.SQLITE_CONSTRAINT_UNIQUE:
+            raise HTTPException(status_code=500, detail="账号创建失败，请稍后重试") from exc
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="该用户名已被注册，请换一个用户名",
@@ -169,7 +190,7 @@ def register(req: AuthRequest):
 def login(req: AuthRequest):
     user_record = db.get_user_by_username(req.username)
     if not user_record or not auth.verify_password(
-        req.password, user_record["password_hash"]
+        req.password.get_secret_value(), user_record["password_hash"]
     ):
         # 不区分“账号不存在”和“密码错”，防止恶意枚举用户名
         raise HTTPException(

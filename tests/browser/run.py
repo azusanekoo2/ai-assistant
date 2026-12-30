@@ -27,6 +27,7 @@ from tests.browser.anchors import verify_anchors
 from tests.browser.duplicates import verify_duplicates
 from tests.browser.focus import verify_focus
 from tests.browser.markdown import verify_images
+from tests.browser.registration import verify_registration
 from tests.browser.history import verify_history
 from tests.browser.streaming import verify_streaming
 from tests.browser.library import verify_library, verify_keyword, verify_semantic
@@ -72,6 +73,8 @@ def offline_server(full_wait):
             DEEPSEEK_API_KEY="",
             JWT_SECRET_KEY=secrets.token_urlsafe(32),
             PYTHON_DOTENV_DISABLED="1",
+            REGISTRATION_MODE="open",
+            REGISTRATION_INVITE_CODE="",
         )
         import main
         import rag
@@ -281,6 +284,7 @@ def main():
         context.on("page", lambda page: page.on("pageerror", lambda err: errors.append(str(err))))
         context.set_default_timeout(7500)
         try:
+            verify_registration(browser, base, capture)
             other, tab = check_uploads(context, base, embed, args.full_wait, capture)
             verify_library(tab, embed, capture)
             verify_recovery(tab, other, embed, capture)

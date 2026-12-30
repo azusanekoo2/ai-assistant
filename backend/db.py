@@ -142,10 +142,25 @@ def init_db(db_path: Path | None = None) -> None:
 # ==================== 用户认证 CRUD（阶段 4 新增） ====================
 
 
+class RegistrationClosed(Exception):
+    """一次性注册已由其他请求完成。"""
+
+
+def _has_users(conn: sqlite3.Connection) -> bool:
+    return conn.execute("SELECT 1 FROM users LIMIT 1").fetchone() is not None
+
+
+def has_users(db_path: Path | None = None) -> bool:
+    with get_conn(db_path) as conn:
+        return _has_users(conn)
+
+
 def create_user(
     username: str,
     password_hash: str,
     db_path: Path | None = None,
+    *,
+    first_only: bool = False,
 ) -> dict:
     """创建新用户。若为全库首位注册用户，自动认领阶段 2/3 遗留的无主历史会话与文档。"""
     normalized_username = username.strip().lower()
@@ -153,6 +168,11 @@ def create_user(
     now = _now_iso()
 
     with get_conn(db_path) as conn:
+        # 先拿写锁再判断，避免两个进程同时通过首位注册检查。密码哈希已在事务外完成。
+        conn.execute("BEGIN IMMEDIATE")
+        first = not _has_users(conn)
+        if first_only and not first:
+            raise RegistrationClosed
         conn.execute(
             """
             INSERT INTO users (id, username, password_hash, created_at)
@@ -162,8 +182,7 @@ def create_user(
         )
 
         # 首位注册用户（通常是项目主人）自动接管本地老库中尚未绑定 user_id 的数据
-        total_users = conn.execute("SELECT COUNT(*) AS cnt FROM users").fetchone()["cnt"]
-        if total_users == 1:
+        if first:
             conn.execute(
                 "UPDATE sessions SET user_id = ? WHERE user_id IS NULL",
                 (user_id,),

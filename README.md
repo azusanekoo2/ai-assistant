@@ -89,6 +89,8 @@ Windows Git Bash 可用 `source .venv/Scripts/activate`。仅在还没有本地�
 | 配置 | 用途 |
 |---|---|
 | `JWT_SECRET_KEY` | 生产使用固定的高强度随机密钥，建议至少 32 个随机字节。缺省时只在当前进程有效，重启后需重新登录 |
+| `REGISTRATION_MODE` | 未配置时兼容旧版开放注册。个人公网实例建议用 `single`，首次注册需要邀请码，之后自动关闭。多人可选 `invite`，只允许登录用 `closed` |
+| `REGISTRATION_INVITE_CODE` | `single`、`invite` 需要独立生成的 16～128 位随机码。勿复用 JWT 密钥。仅在注册表单输入，详见[部署说明](docs/deploy-gcp.md#注册与首个账号) |
 | `DEEPSEEK_API_KEY` | 仅对话需要，支持自定义 `DEEPSEEK_BASE_URL`、快速与深度模型 |
 | `EMBEDDING_API_KEY` | 仅向量服务需要。使用兼容 OpenAI 的端点，同时设置 `EMBEDDING_BASE_URL` 与 `EMBEDDING_MODEL` |
 | `EMBEDDING_REVISION` | 默认留空兼容原去重指纹。配置变更不会主动发起向量请求 |

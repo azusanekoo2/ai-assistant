@@ -1,16 +1,16 @@
 import { authFetch, authJson, identitySignal, publicJson } from './http.js'
 
-export const checkBackendHealth = () => publicJson('/api/health', '后端响应异常')
+export const checkBackendHealth = () => publicJson('/api/health', '后端响应异常', { cache: 'no-store' })
 
-function authenticate(action, username, password) {
+function authenticate(action, username, password, inviteCode) {
   return publicJson(`/api/auth/${action}`, action === 'login' ? '登录失败' : '注册失败', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify({ username, password, invite_code: inviteCode }),
   })
 }
 
-export const registerUser = (name, password) => authenticate('register', name, password)
+export const registerUser = (name, password, code) => authenticate('register', name, password, code)
 export const loginUser = (name, password) => authenticate('login', name, password)
 export const fetchCurrentUser = () => authJson('/api/auth/me', '登录态校验失败')
 
