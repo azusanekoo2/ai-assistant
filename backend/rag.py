@@ -94,6 +94,11 @@ def _pdf_text(raw_bytes):
 
 def extract_text(filename: str, raw_bytes: bytes) -> str:
     """从上传的文件字节中提取纯文本，支持 .txt / .md / .pdf。"""
+    return extract_with_format(filename, raw_bytes)[0]
+
+
+def extract_with_format(filename: str, raw_bytes: bytes) -> tuple[str, str]:
+    """导入前检查与正式切片共用同一解析器，同时给出解码方式。"""
     ext = Path(filename).suffix.lower()
     if ext not in ALLOWED_EXTENSIONS:
         raise DocumentError("暂不支持此格式，仅支持 .txt、.md、.pdf 文件")
@@ -108,15 +113,18 @@ def extract_text(filename: str, raw_bytes: bytes) -> str:
         # 优先按 UTF-8（自动去除 Windows BOM 头）解码，失败则兜底中文常见的 GB18030
         try:
             text = raw_bytes.decode("utf-8-sig")
+            encoding = "UTF-8 BOM" if raw_bytes.startswith(b"\xef\xbb\xbf") else "UTF-8"
         except UnicodeDecodeError:
             text = raw_bytes.decode("gb18030", errors="replace")
+            encoding = "GB18030"
     else:
         text = _pdf_text(raw_bytes)
+        encoding = "PDF"
 
     text = text.strip()
     if not text:
         raise DocumentError("未能从文件中提取到文字（如果是 PDF，可能是纯图片扫描件）")
-    return text
+    return text, encoding
 
 
 # ==================== 第 2 步：带重叠的智能切块 ====================
@@ -244,12 +252,17 @@ WAIT_SECONDS = 15
 
 def _prepare_upload(user_id, filename, raw_bytes, keyword_only=False):
     chunks = split_text(extract_text(filename, raw_bytes))
+    return chunks, index_for_file(user_id, filename, raw_bytes, chunks, keyword_only)
+
+
+def index_for_file(user_id, filename, raw_bytes, chunks, keyword_only):
+    """只计算去重和配置标识，不在此处认领任务或请求模型。"""
     _, endpoint, model = get_embedding_config()
     kind = "pdf" if Path(filename).suffix.lower() == ".pdf" else "text"
     parts = (user_id, endpoint, model, kind, len(raw_bytes), hashlib.sha256(raw_bytes).hexdigest())
     file_key = upload_index.source_key(*parts, keyword_only=True)
     key = file_key if keyword_only else upload_index.source_key(*parts)
-    return chunks, upload_index.Upload.prepare(
+    return upload_index.Upload.prepare(
         user_id, chunks, endpoint, model, filename=filename, source=key, file_key=file_key, keyword_only=keyword_only,
     )
 
@@ -342,9 +355,12 @@ async def ingest_document(
     *,
     enqueue=None,
     keyword_only: bool = False,
+    review_id: str | None = None,
 ) -> dict:
     """同一账户内按实际切片和模型配置去重，保留首份文档名及引用。"""
     chunks, upload = await asyncio.to_thread(_prepare_upload, user_id, filename, raw_bytes, keyword_only)
+    if review_id is not None and upload.review_id(EMBED_BATCH_SIZE) != review_id:
+        raise upload_index.IndexConflict("文件或导入配置已变化，请重新检查后确认")
     return await _run_upload(upload, chunks, len(raw_bytes), db_path, enqueue)
 
 

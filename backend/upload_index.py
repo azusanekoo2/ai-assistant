@@ -230,6 +230,26 @@ class Upload:
     def key(self):
         return (self.user_id, self.fingerprint)
 
+    def review_id(self, batch_size):
+        """用户、名称、解析器、原始字节、切片、方式与向量批次绑定到同一次检查。"""
+        return _digest(["review-v1", self.user_id, self.filename, self.source, self.fingerprint,
+                        self.total_chunks, batch_size if self.space else 0])
+
+    def preview(self, conn):
+        """只读检查现有索引，过期条目由正式提交时的原子认领处理。"""
+        row = conn.execute(_LOOKUP + " AND u.fingerprint = ?", self.key).fetchone()
+        result = _status(row, self.user_id)
+        if not result or result["status"] == "expired":
+            return {"status": "new"}
+        if result["status"] == "completed":
+            doc = result["document"]
+            return {"status": "completed", "filename": doc["filename"], "id": doc["id"]}
+        return {"status": "pending"}
+
+    def review_group(self):
+        # 仅供当前账号比较本批实际切片，不透出跨账号相同的内容指纹。
+        return _digest(["review-group-v1", self.user_id, self.fingerprint])
+
     def _guard_upgrade(self, conn, row, now):
         # 在同一个短写事务里重新检查归属、文档状态和并发升级。模型调用在事务外。
         if row and row["doc_id"] is not None:

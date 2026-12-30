@@ -27,6 +27,7 @@ import db
 from mcp_bridge import mcp_manager
 import rag
 import document_api
+import import_review
 import session_api
 import document_store
 import document_focus
@@ -144,6 +145,7 @@ def health_check():
         "deep_model": deep_model,
         "embedding_configured": rag.is_embedding_configured(),
         "keyword_import": True,
+        "import_review": True,
         "passage_search": True,
         "passage_focus": True,
         "bookmarks": True,
@@ -231,6 +233,7 @@ def get_me(current_user: dict = Depends(auth.get_current_user)):
 
 app.include_router(session_api.router)
 app.include_router(document_api.router)
+app.include_router(import_review.router)
 app.include_router(bookmark_api.router)
 
 

@@ -161,7 +161,7 @@ async def upload_document(
     current_user: dict = Depends(auth.get_current_user),
 ):
     enqueue = background_tasks.add_task if prefer.strip().lower() == "respond-async" else None
-    return await _ingest(file, current_user["id"], keyword_only=False, enqueue=enqueue)
+    return await ingest_file(file, current_user["id"], keyword_only=False, enqueue=enqueue)
 
 
 # 单独使用路径，防止旧服务器忽略新参数后误调付费向量服务。
@@ -169,15 +169,15 @@ async def upload_document(
 async def import_keyword(
     file: UploadFile = File(...), current_user: dict = Depends(auth.get_current_user),
 ):
-    return await _ingest(file, current_user["id"], keyword_only=True)
+    return await ingest_file(file, current_user["id"], keyword_only=True)
 
 
-async def _ingest(file, user_id, *, keyword_only, enqueue=None):
+async def ingest_file(file, user_id, *, keyword_only, enqueue=None, review_id=None):
     filename = file.filename or "untitled.txt"
     raw_bytes = await file.read(rag.MAX_FILE_SIZE + 1)
     return await _respond(rag.ingest_document(
         user_id=user_id, filename=filename, raw_bytes=raw_bytes,
-        enqueue=enqueue, keyword_only=keyword_only,
+        enqueue=enqueue, keyword_only=keyword_only, review_id=review_id,
     ))
 
 
