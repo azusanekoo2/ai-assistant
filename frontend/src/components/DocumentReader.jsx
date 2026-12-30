@@ -78,6 +78,7 @@ export default function DocumentReader({ id, anchor, term, library, onApply, bac
   const target = useRef(null)
   const local = library.documents.find((d) => d.id === id)
   const doc = local || result?.document
+  const plan = result?.semantic_rebuild || result?.semantic_upgrade
   const pages = Math.max(1, Math.ceil((result?.total || 0) / PAGE_SIZE))
   const clean = query.trim()
 
@@ -99,7 +100,8 @@ export default function DocumentReader({ id, anchor, term, library, onApply, bac
       controller.abort()
       clearTimeout(timer)
     }
-  }, [id, clean, page, retry, local?.index_mode])
+    // 同名模型切换版本后，索引模式和模型名都可能不变。以本次文档快照为准。
+  }, [id, clean, page, retry, local])
 
   useEffect(() => {
     if (!scroll.current?.clientHeight || busy) return
@@ -147,13 +149,14 @@ export default function DocumentReader({ id, anchor, term, library, onApply, bac
               <MessageSquare className="h-3.5 w-3.5" />仅问这份
             </button>
           </div>
-          {!related && doc.index_mode === 'keyword' && result?.semantic_upgrade && (
-            <SemanticUpgrade doc={doc} plan={result.semantic_upgrade} library={library} />
-          )}
           {!related && result && result.document.index_mode !== 'keyword' && (!result.document.index_compatible || !backendInfo.embeddingConfigured) && (
             <p className="mt-2 text-xs leading-relaxed text-amber-200">
               {!result.document.index_compatible ? '向量来源不兼容或无法确认，当前使用关键词检索。' : '未配置向量服务，当前使用关键词检索。'}
             </p>
+          )}
+          {!related && !error && !busy && plan && (
+            <SemanticUpgrade key={plan.plan_id} doc={doc} plan={plan} library={library}
+              refresh={() => setRetry((n) => n + 1)} />
           )}
           <div className={related ? 'hidden' : 'mt-3'}>
             <SearchField value={query} onChange={(value) => { setQuery(value); navigate(1) }} label="在这份文档中查找" />

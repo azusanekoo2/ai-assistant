@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { authFetch, authJson, setStoredToken, setUnauthorizedHandler, getStoredToken } from '../src/api/http.js'
-import { retrievePassages, uploadDocument } from '../src/api/documents.js'
+import { retrievePassages, upgradeDocument, uploadDocument } from '../src/api/documents.js'
 
 const store = new Map()
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
@@ -170,4 +170,25 @@ test('discard a successful JSON body when login, tab storage or search changes d
     await assert.rejects(request, { name: 'AbortError' })
     assert.equal(getStoredToken(), action === 'scope' ? 'owner' : 'another')
   }
+})
+
+test('only a separate rebuild confirmation sends authorization to replace vectors', async () => {
+  setStoredToken('owner')
+  const calls = []
+  globalThis.fetch = async (url, options) => {
+    assert.equal(options.headers.get('Authorization'), 'Bearer owner')
+    assert.equal(options.method, 'POST')
+    assert.equal(url, '/api/documents/a%2Fb/semantic')
+    calls.push([options.headers.get('Prefer'), JSON.parse(options.body)])
+    return Response.json({ id: 'a/b' })
+  }
+  for (const replace of [undefined, 'true', true]) {
+    await upgradeDocument('a/b', {
+      plan_id: 'id', replace_existing: replace, batches: replace === true ? 3 : 1, previous_model: 'local-only',
+    })
+  }
+  const base = { plan_id: 'id', confirmed: true }
+  assert.deepEqual(calls, [
+    [null, base], [null, base], ['respond-async', { ...base, replace_existing: true }],
+  ])
 })

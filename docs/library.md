@@ -24,6 +24,13 @@
 
 升级期间仍可按关键词检索。成功后原位更新向量和索引，保留文档 ID、切片编号、名称及已有引用。失败会保留原文与关键词检索。已向量化的旧资料不会自动重建。变更模型前应备份。
 
+### 模型变更后重建语义索引
+
+- 更换向量服务、模型或版本后，旧向量来源不匹配或无法确认的资料仍可按关键词查找。配置有效时，阅读器会显示「重建语义索引」。同一地址的同名模型若更换权重，请由管理员更新 `EMBEDDING_REVISION`。
+- 先备份数据库。核对文件、原模型、目标模型、片段数与预计批次。点「确认替换」后，应用才将这份资料的原文片段发给当前向量服务，可能产生费用。取消不会发起模型请求。
+- 成功后替换原向量，保留原文、文档 ID、片段编号、引用和资料组。旧向量不能在网页中直接撤销。失败保留原索引，已发出的服务请求可能计费。配置变化、另一页面已重建或已有相同目标索引时，先重新核对，不会自动发起第二次重建。
+- 缺少文件摘要的旧资料重建后，首次相同文件上传可能仍需传输和解析。只要切片指纹相同，服务器仍可复用新索引。
+
 ## 阅读和提问
 
 1. 在「搜索文件名或正文」中输入原文。按字面查找，`%`、`_`、标点均按普通字符处理，英文基本字母不区分大小写。此入口不调用模型。在文档内继续查找可查看全部匹配片段。
@@ -98,8 +105,8 @@
 | `GET /api/documents/duplicates` | 只读核对。返回当前用户的文档 ID 分组 `groups` 及发现异常而无法核对的候选数 `skipped` |
 | `GET /api/documents/search?q=…&offset=0&limit=40` | 字面搜索及第一处命中摘要，最多一次 100 份 |
 | `POST /api/documents/retrieve` | `query` 为 1 至 240 个字符，`document_ids` 可省略，`limit` 为 1 至 12，默认 8。仅 `use_semantic: true` 允许请求查询向量 |
-| `GET /api/documents/{id}/chunks?page=1&size=6&q=…` | 返回原始编号、纯文本片段和源兼容状态，每页最多 20 条。可升级时另含 `semantic_upgrade` |
-| `POST /api/documents/{id}/semantic` | 传入 `{"confirmed": true, "plan_id": "…"}`。计划来自当前资料的片段接口，可选择异步回执 |
+| `GET /api/documents/{id}/chunks?page=1&size=6&q=…` | 返回原始编号、纯文本片段和源兼容状态，每页最多 20 条。可启用时含 `semantic_upgrade`，旧索引失配可重建时含 `semantic_rebuild` |
+| `POST /api/documents/{id}/semantic` | 传入 `{"confirmed": true, "plan_id": "…"}`。重建还须传 `"replace_existing": true` 并使用独立的重建计划。计划来自当前资料的片段接口，可选择异步回执 |
 | `GET /api/documents/{id}/references?offset=0&limit=5` | 选用及引用统计，按最近一次关联的消息倒序列出本人会话，最多一次 30 条 |
 | `PATCH /api/documents/{id}` | 传入 `{"filename": "更新名称.md"}`，保留扩展名 |
 | `DELETE /api/documents/{id}` | 删除本人文档和索引 |

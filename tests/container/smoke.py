@@ -109,6 +109,34 @@ class EmbeddingServer(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+def check_rebuild(user, other):
+    """只在本测试隔离进程内模拟旧配置。应用进程一直使用当前版本。"""
+    import asyncio
+    from unittest.mock import patch
+    import rag
+
+    owner = api("/api/auth/me", token=user)["user"]["id"]
+    raw = b"revision-migration"
+    start = EmbeddingServer.calls
+    with patch.dict(os.environ, EMBEDDING_REVISION="previous"):
+        old = asyncio.run(rag.ingest_document(owner, "revision.txt", raw))
+    path = "/api/documents/" + old["id"]
+    result = api(path + "/chunks", token=user)
+    plan = result["semantic_rebuild"]
+    assert not result["document"]["index_compatible"] and plan["previous_model"] == plan["model"]
+    confirm = {"confirmed": True, "plan_id": plan["plan_id"]}
+    api(path + "/semantic", confirm, token=user, expected=409)
+    confirm["replace_existing"] = True
+    api(path + "/semantic", confirm, token=other, expected=404)
+    assert EmbeddingServer.calls == start + 1
+    updated = api(path + "/semantic", confirm, token=user)
+    assert updated["id"] == old["id"]
+    assert api(path + "/chunks", token=user)["document"]["index_compatible"]
+    assert api("/api/documents", raw, token=user, upload=True)["id"] == old["id"]
+    assert EmbeddingServer.calls == start + 2
+    api(path, token=user, method="DELETE")
+
+
 def check_upgrade(user, other):
     payload = b"unrelated " * 1600
     doc = api("/api/documents/keyword", payload, token=user, upload=True)
@@ -159,6 +187,7 @@ def check_chat(user, other, doc_id):
 
 
 def save_group(user, other, doc_id, upgraded):
+    initial = EmbeddingServer.calls
     data = {"name": "受控范围", "document_ids": [upgraded, doc_id]}
     item = api("/api/document-groups", data, token=user)
     path = "/api/document-groups/" + item["id"]
@@ -171,10 +200,10 @@ def save_group(user, other, doc_id, upgraded):
     result = api("/api/documents/retrieve", query, token=user)
     assert result["semantic"] == "not_requested" and [h["doc_id"] for h in result["hits"]] == [doc_id]
     api("/api/documents/retrieve", {**query, "use_semantic": True}, token=other, expected=404)
-    assert EmbeddingServer.calls == 5
+    assert EmbeddingServer.calls == initial
     search = api("/api/documents/retrieve", {**query, "use_semantic": True}, token=user)
     assert search["semantic"] == "ready" and search["hits"][0]["doc_id"] == doc_id
-    assert EmbeddingServer.calls == 6 and EmbeddingServer.chats == 3
+    assert EmbeddingServer.calls == initial + 1 and EmbeddingServer.chats == 3
     return item["id"]
 
 
@@ -239,9 +268,11 @@ def verify():
         api("/api/documents/" + separate["id"], token=other, method="DELETE")
         assert api("/api/documents", token=other)["documents"] == []
         assert api(chunks, token=user)["chunks"][0]["content"] == "evidence"
+        check_rebuild(user, other)
         state["group"] = save_group(user, other, doc["id"], upgraded)
+        assert EmbeddingServer.calls == 8
         STATE.write_text(json.dumps({**state, "id": doc["id"], "upgraded": upgraded, "session": session}))
-        print("PASS image, static assets, MCP, JWT, real SDK embeddings, async upgrade, scoped SSE, overview, ownership, passage search")
+        print("PASS image, static assets, MCP, JWT, real SDK embeddings, async upgrade, revision rebuild, scoped SSE, overview, ownership, passage search")
     else:
         state = json.loads(STATE.read_text())
         doc_id = state.pop("id")

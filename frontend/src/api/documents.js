@@ -61,8 +61,10 @@ export async function upgradeDocument(docId, plan, signal) {
   signal = identitySignal(signal)
   const headers = { 'Content-Type': 'application/json' }
   if (plan.batches > 1) headers.Prefer = 'respond-async'
+  const data = { plan_id: plan.plan_id, confirmed: true }
+  if (plan.replace_existing === true) data.replace_existing = true
   const response = await authFetch(`/api/documents/${encodeURIComponent(docId)}/semantic`, '建立语义索引失败', {
-    method: 'POST', headers, body: JSON.stringify({ plan_id: plan.plan_id, confirmed: true }),
+    method: 'POST', headers, body: JSON.stringify(data),
     signal: AbortSignal.any([signal, AbortSignal.timeout(180_000)]),
   })
   return uploadResult(response, signal)

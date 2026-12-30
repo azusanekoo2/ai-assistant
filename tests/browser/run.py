@@ -27,6 +27,7 @@ from tests.browser.anchors import verify_anchors
 from tests.browser.duplicates import verify_duplicates
 from tests.browser.focus import verify_focus
 from tests.browser.markdown import verify_images
+from tests.browser.rebuild import verify_rebuild
 from tests.browser.registration import verify_registration
 from tests.browser.passages import verify_passages
 from tests.browser.history import verify_history
@@ -321,6 +322,8 @@ def main():
                 verify_anchors(page, base, register, capture)
             with isolated("passages") as page:
                 verify_passages(page, base, register, embed, capture)
+            with isolated("rebuild") as page:
+                verify_rebuild(page, base, register, embed, capture)
             with isolated("sessions") as page:
                 verify_sessions(page, base, register, capture)
             verify_groups(browser, base, register, embed, capture)

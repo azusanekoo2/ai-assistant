@@ -76,7 +76,7 @@ export function createUploadQueue(
       onDocument(doc)
       job.docId = doc.id
       job.state = doc.reused && !job.upgradeId ? 'reused' : 'done'
-      job.message = doc.reused ? `内容已存在，已复用「${doc.filename}」的索引。` : '已添加'
+      job.message = job.upgradeId ? '语义索引已就绪' : doc.reused ? `内容已存在，已复用「${doc.filename}」的索引。` : '已添加'
       job.file = job.uploadId = job.plan = null
     } catch (error) {
       if (signal.aborted) return
