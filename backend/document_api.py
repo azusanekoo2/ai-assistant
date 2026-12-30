@@ -203,6 +203,26 @@ def delete_document(
     return {"deleted": True, "id": doc_id}
 
 
+class LiteralSearch(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    query: str = Field(min_length=1, max_length=120)
+
+
+class DocumentSearch(LiteralSearch):
+    limit: int = Field(default=40, strict=True, ge=1, le=100)
+    offset: int = Field(default=0, strict=True, ge=0, le=10_000_000)
+
+
+class ChunkSearch(LiteralSearch):
+    page: int = Field(default=1, strict=True, ge=1, le=10_000_000)
+    size: int = Field(default=6, strict=True, ge=1, le=20)
+
+
+@router.post("/api/documents/search", summary="在请求正文中提交文件名或原文搜索词")
+def search_library(req: DocumentSearch, current_user: dict = Depends(auth.get_current_user)):
+    return document_store.search_documents(current_user["id"], req.query, limit=req.limit, offset=req.offset)
+
+
 @router.get("/api/documents/search", summary="按文件名或原文查找资料")
 def search_documents(
     q: str = Query(min_length=1, max_length=120),
@@ -221,9 +241,18 @@ def read_document(
     q: str = Query(default="", max_length=120),
     current_user: dict = Depends(auth.get_current_user),
 ):
+    return _read_chunks(current_user["id"], doc_id, page, size, q)
+
+
+@router.post("/api/documents/{doc_id}/chunks", summary="在请求正文中提交当前资料的原文搜索词")
+def search_chunks(doc_id: str, req: ChunkSearch, current_user: dict = Depends(auth.get_current_user)):
+    return _read_chunks(current_user["id"], doc_id, req.page, req.size, req.query)
+
+
+def _read_chunks(user_id, doc_id, page, size, query):
     _, endpoint, model = rag.get_embedding_config()
     result = document_store.read_chunks(
-        current_user["id"], doc_id, endpoint=endpoint, model=model, page=page, size=size, query=q,
+        user_id, doc_id, endpoint=endpoint, model=model, page=page, size=size, query=query,
     )
     if not result:
         raise HTTPException(status_code=404, detail="文档不存在或已被删除")
@@ -231,7 +260,7 @@ def read_document(
     if not doc["index_compatible"] and rag.is_embedding_configured():
         replace = doc["index_mode"] == "hybrid"
         result["semantic_rebuild" if replace else "semantic_upgrade"] = semantic_index.plan(
-            current_user["id"], doc, endpoint, model, rag.EMBED_BATCH_SIZE, replace_existing=replace,
+            user_id, doc, endpoint, model, rag.EMBED_BATCH_SIZE, replace_existing=replace,
         )
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 

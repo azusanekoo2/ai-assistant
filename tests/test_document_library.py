@@ -182,3 +182,52 @@ class DocumentLibraryTests(unittest.TestCase):
         self.assertTrue(db.delete_session(sess, self.a))
         self.assertIsNone(db.add_message(sess, "assistant", "迟到回复", user_id=self.a))
         self.assertEqual(db.get_messages(sess, user_id=self.a), [])
+
+    def test_search_bodies_preserve_literal_results_and_never_accept_an_owner(self):
+        keyword = "80%_A"
+        for endpoint, options in (
+            ("documents/search", {"limit": 1, "offset": 0}),
+            ("documents/" + self.primary["id"] + "/chunks", {"page": 1, "size": 1}),
+        ):
+            body = {"query": keyword, **options}
+            expected = self.request("GET", endpoint, params={"q": keyword, **options})
+            reply = self.request("POST", endpoint, json=body)
+            self.assertEqual(expected.status_code, 200)
+            self.assertEqual(expected.json(), reply.json())
+            self.assertEqual(reply.headers["cache-control"], "no-store")
+            self.assertEqual(reply.headers["x-content-type-options"], "nosniff")
+            self.assertNotIn("第三方私密", reply.text)
+            self.assertEqual(self.request("POST", endpoint, None, json=body).status_code, 401)
+            other = self.request("POST", endpoint, "bob", json=body)
+            if endpoint.endswith("/chunks"):
+                self.assertEqual(other.status_code, 404)
+            else:
+                self.assertEqual(other.json()["documents"], [])
+            invalid = self.request("POST", endpoint, "bob", json={**body, "user_id": self.a})
+            self.assertEqual(invalid.status_code, 422)
+            self.assertNotIn(self.a, invalid.text)
+        self.embed.assert_not_awaited()
+
+    def test_private_response_headers_and_validation_redaction_even_on_failure(self):
+        secret = "sensitive-value"
+        for endpoint, fields in [
+            ("documents/search", {"query": secret * 10}),
+            ("documents/search", {"query": secret, "offset": -1}),
+            ("documents/search", {"query": secret, "limit": True}),
+            ("documents/" + self.primary["id"] + "/chunks", {"query": secret, "size": 21}),
+            ("documents/retrieve", {"query": "", secret: "extra"}),
+            ("chat", {"message": {"inner": secret}}),
+        ]:
+            error = self.request("POST", endpoint, json=fields)
+            self.assertEqual(error.status_code, 422)
+            self.assertNotIn(secret, error.text)
+            self.assertNotIn('"input":', error.text)
+            self.assertEqual(error.headers["cache-control"], "no-store")
+        for endpoint, account, expected in [
+            ("auth/me", None, 401), ("auth/me", "alice", 200),
+            ("sessions", "bob", 200), ("documents/wrong/chunks", "alice", 404),
+        ]:
+            answer = self.request("GET", endpoint, account)
+            self.assertEqual(answer.status_code, expected)
+            self.assertEqual(answer.headers["cache-control"], "no-store")
+        self.embed.assert_not_awaited()

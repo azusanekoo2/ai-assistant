@@ -96,6 +96,8 @@
 
 除健康检查和认证入口外均要求 `Authorization: Bearer <token>`。调用方不提供用户 ID。接口参数的完整范围见启动后的 `/docs`。
 
+网页的会话、资料和文档内搜索把查询词放在 POST 的 JSON 正文，避免默认访问日志收录搜索词。旧客户端的 GET 搜索仍兼容，若使用查询字符串，服务器或代理可能记录原词。网页遇到不支持 POST 的旧后端时会报错，请一起升级前后端。请求正文仍由服务器处理，部署时不要在代理或应用层记录正文或鉴权头。
+
 | HTTP 方法与路径 | 说明 |
 |---|---|
 | `GET /api/documents` | 返回当前账号的 `documents` 和最近 100 个仍有效的 `pending_uploads` |
@@ -105,6 +107,8 @@
 | `POST /api/documents/keyword` | 关键词专用导入路径，无需向量服务 |
 | `GET /api/documents/uploads/{upload_id}` | 仅查询本人任务，使用公开随机编号。结果为 `pending`、`completed` 或 `expired` |
 | `GET /api/documents/duplicates` | 只读核对。返回当前用户的文档 ID 分组 `groups` 及发现异常而无法核对的候选数 `skipped` |
+| `POST /api/documents/search` | 传 `query`，可选 `offset` 和 `limit`，按文件名或原文做字面匹配 |
+| `POST /api/documents/{id}/chunks` | 传 `query`，可选 `page` 和 `size`，查找文档内片段。两类文档搜索词均不超过 120 字 |
 | `GET /api/documents/search?q=…&offset=0&limit=40` | 字面搜索及第一处命中摘要，最多一次 100 份 |
 | `POST /api/documents/retrieve` | `query` 为 1 至 240 个字符，`document_ids` 可省略，`limit` 为 1 至 12，默认 8。仅 `use_semantic: true` 允许请求查询向量 |
 | `GET /api/documents/{id}/chunks?page=1&size=6&q=…` | 返回原始编号、纯文本片段和源兼容状态，每页最多 20 条。可启用时含 `semantic_upgrade`，旧索引失配可重建时含 `semantic_rebuild` |
@@ -118,6 +122,7 @@
 | `PATCH /api/document-groups/{id}` | 传入当前 `revision` 与新 `name` 或完整的 `document_ids`。变动后返回新版本 |
 | `DELETE /api/document-groups/{id}?revision=1` | 必须指定当前版本，只删除本人对应资料组 |
 | `POST /api/chat` | `document_ids` 可选，传入 1 到 10 个文档 ID，整组校验失败时不发起模型请求。可同时提供 `document_focus`，概览用 `{"mode":"overview"}`，单份原文用 `{"mode":"chunk","chunk_index":3}` |
+| `POST /api/sessions/search` | 传 `query`，按标题和消息搜索。兼容旧版 `GET /api/sessions?q=…` |
 | `GET /api/sessions/{id}` | 读取本人的标题、置顶状态、时间、已保存消息数与版本，不含正文 |
 | `PATCH /api/sessions/{id}` | 提交 `revision` 和至少一项 `title` 或布尔值 `pinned`。版本冲突返回 409 |
 | `DELETE /api/sessions/{id}?revision=…` | 核对版本后删除，旧客户端不传版本时保持原行为 |

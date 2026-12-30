@@ -26,6 +26,16 @@ def list_sessions(
     return _private({"sessions": sessions})
 
 
+class SessionSearch(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    query: str = Field(min_length=1)
+
+
+@router.post("/api/sessions/search", summary="在请求正文中提交历史对话搜索词")
+def search_sessions(req: SessionSearch, current_user: dict = Depends(auth.get_current_user)):
+    return _private({"sessions": db.search_sessions(current_user["id"], req.query)})
+
+
 class SessionChange(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     title: str | None = Field(default=None, min_length=1, max_length=session_store.TITLE_LIMIT)

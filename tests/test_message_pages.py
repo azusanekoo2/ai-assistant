@@ -154,3 +154,22 @@ class MessagePages(unittest.TestCase):
             self.assertEqual(self.get(self.first, **params).status_code, 400)
         for params in [dict(around_id=0), dict(after_id=-1), dict(around_id=2**63)]:
             self.assertEqual(self.get(self.first, **params).status_code, 422)
+
+    def test_private_session_search_matches_legacy_and_hides_other_owners(self):
+        text = "单据编号%_A"
+        saved = db.add_message(self.first, "user", text, user_id=self.a)
+        db.add_message(self.outside, "user", text + " 另一账号私密记录", user_id=self.b)
+        endpoint = "/api/sessions/search"
+        headers = {"Authorization": "Bearer " + auth.create_access_token(self.a, "test")}
+        response = self.client.post(endpoint, headers=headers, json={"query": text})
+        legacy = self.client.get("/api/sessions", headers=headers, params={"q": text})
+        self.assertEqual(response.json(), legacy.json())
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        match, = response.json()["sessions"]
+        self.assertEqual((match["id"], match["match_id"]), (self.first, saved["id"]))
+        self.assertNotIn("另一账号", response.text)
+        self.assertEqual(self.client.post(endpoint, json={"query": text}).status_code, 401)
+        for fields in ({"query": text, "user_id": self.b}, {"query": "  "}, {"query": [text]}):
+            error = self.client.post(endpoint, headers=headers, json=fields)
+            self.assertEqual(error.status_code, 422)
+            self.assertNotIn(text, error.text)

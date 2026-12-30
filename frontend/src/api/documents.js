@@ -1,4 +1,4 @@
-import { authFetch, authJson, identitySignal } from './http.js'
+import { authFetch, authJson, identitySignal, privateQuery } from './http.js'
 
 const PREFLIGHT_BYTES = 256 * 1024
 
@@ -89,14 +89,14 @@ export async function fetchUploadStatus(id, signal) {
 }
 
 export function searchDocuments(q, offset, signal) {
-  const params = new URLSearchParams({ q, offset })
-  return authJson(`/api/documents/search?${params}`, '查找资料失败', { signal, cache: 'no-store' })
+  return privateQuery('/api/documents/search', '查找资料失败', { query: q, offset }, signal)
 }
 
 export function readChunks(id, page, size, q, signal) {
-  const params = new URLSearchParams({ page, size, q })
-  return authJson(`/api/documents/${encodeURIComponent(id)}/chunks?${params}`, '加载片段失败',
-    { signal, cache: 'no-store' })
+  const path = `/api/documents/${encodeURIComponent(id)}/chunks`
+  if (q) return privateQuery(path, '加载片段失败', { query: q, page, size }, signal)
+  const params = new URLSearchParams({ page, size })
+  return authJson(`${path}?${params}`, '加载片段失败', { signal, cache: 'no-store' })
 }
 
 export function renameDocument(id, filename) {
@@ -116,11 +116,7 @@ export function fetchReferences(id, signal, offset = 0, limit = 5) {
 }
 
 export function retrievePassages(query, ids, useSemantic, signal) {
-  return authJson('/api/documents/retrieve', '查找片段失败', {
-    method: 'POST',
-    signal: AbortSignal.any([identitySignal(signal), AbortSignal.timeout(90_000)]),
-    cache: 'no-store',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query, document_ids: ids, use_semantic: useSemantic === true }),
-  })
+  return privateQuery('/api/documents/retrieve', '查找片段失败',
+    { query, document_ids: ids, use_semantic: useSemantic === true },
+    AbortSignal.any([identitySignal(signal), AbortSignal.timeout(90_000)]))
 }

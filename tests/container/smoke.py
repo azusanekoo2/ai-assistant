@@ -35,6 +35,9 @@ def api(path, data=None, *, token=None, method=None, expected=200, upload=False,
     try:
         with urlopen(request, timeout=20) as response:
             assert response.status == expected, (path, response.status)
+            if path.startswith("/api/"):
+                assert response.headers.get("Cache-Control") == "no-store"
+                assert response.headers.get("X-Content-Type-Options") == "nosniff"
             body = response.read()
             if path == "/api/chat":
                 frames = [line[6:] for line in body.splitlines() if line.startswith(b"data: ")]
@@ -79,7 +82,9 @@ class EmbeddingServer(BaseHTTPRequestHandler):
         EmbeddingServer.chats += 1
         assert payload["stream"]
         tools = {entry["function"]["name"] for entry in payload.get("tools", [])}
-        if not tools:
+        if payload["messages"][-1]["content"] == "limit-check":
+            delta, finish = {"content": "尚未完成的回复"}, "length"
+        elif not tools:
             info = json.loads(payload["messages"][-1]["content"])
             assert info["mode"] == "overview" and len(info["excerpts"]) == 12
             assert all("unrelated" in s["content"] and s["sampled"] for s in info["excerpts"])
@@ -270,9 +275,17 @@ def verify():
         assert api(chunks, token=user)["chunks"][0]["content"] == "evidence"
         check_rebuild(user, other)
         state["group"] = save_group(user, other, doc["id"], upgraded)
-        assert EmbeddingServer.calls == 8
+        hits = api("/api/documents/search", {"query": "evidence"}, token=user)["documents"]
+        assert [h["id"] for h in hits] == [doc["id"]]
+        assert api(chunks, {"query": "evidence"}, token=user)["total"] == 1
+        assert api("/api/sessions/search", {"query": "引用核对"}, token=user)["sessions"][0]["id"] == session
+        assert api("/api/sessions/search", {"query": "引用核对"}, token=other)["sessions"] == []
+        limited = api("/api/chat", {"message": "limit-check"}, token=user)
+        assert limited[-2]["trace"]["finish_reason"] == "length" and "长度上限" in limited[-1]["error"]
+        assert limited[-2]["turn_usage"]["total_tokens"] == 18
+        assert EmbeddingServer.chats == 4 and EmbeddingServer.calls == 8
         STATE.write_text(json.dumps({**state, "id": doc["id"], "upgraded": upgraded, "session": session}))
-        print("PASS image, static assets, MCP, JWT, real SDK embeddings, async upgrade, revision rebuild, scoped SSE, overview, ownership, passage search")
+        print("PASS image, static assets, MCP, JWT, real SDK embeddings, async upgrade, revision rebuild, scoped SSE, truncation, overview, ownership, search")
     else:
         state = json.loads(STATE.read_text())
         doc_id = state.pop("id")

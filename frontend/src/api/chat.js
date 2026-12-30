@@ -1,4 +1,4 @@
-import { authFetch, authJson, identitySignal, publicJson } from './http.js'
+import { authFetch, authJson, identitySignal, privateQuery, publicJson } from './http.js'
 
 export const checkBackendHealth = () => publicJson('/api/health', '后端响应异常', { cache: 'no-store' })
 
@@ -16,8 +16,9 @@ export const fetchCurrentUser = () => authJson('/api/auth/me', '登录态校验�
 
 export async function fetchSessions(query = '', signal) {
   const cleaned = query.trim()
-  const path = cleaned ? `/api/sessions?q=${encodeURIComponent(cleaned)}` : '/api/sessions'
-  const data = await authJson(path, '获取会话列表失败', { signal, cache: 'no-store' })
+  const data = cleaned
+    ? await privateQuery('/api/sessions/search', '查找会话失败', { query: cleaned }, signal)
+    : await authJson('/api/sessions', '获取会话列表失败', { signal, cache: 'no-store' })
   return data.sessions || []
 }
 

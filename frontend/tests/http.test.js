@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { authFetch, authJson, setStoredToken, setUnauthorizedHandler, getStoredToken } from '../src/api/http.js'
-import { retrievePassages, upgradeDocument, uploadDocument } from '../src/api/documents.js'
+import { fetchSessions } from '../src/api/chat.js'
+import { readChunks, retrievePassages, searchDocuments, upgradeDocument, uploadDocument } from '../src/api/documents.js'
 
 const store = new Map()
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
@@ -190,5 +191,28 @@ test('only a separate rebuild confirmation sends authorization to replace vector
   const base = { plan_id: 'id', confirmed: true }
   assert.deepEqual(calls, [
     [null, base], [null, base], ['respond-async', { ...base, replace_existing: true }],
+  ])
+})
+
+test('private search sends no search words in URLs even if the backend does not accept POST', async () => {
+  setStoredToken('active')
+  const term = '内部项目 A50%_x?流水号=7'
+  const paths = []
+  globalThis.fetch = async (path, options) => {
+    assert.equal(options.method, 'POST')
+    assert.equal(options.headers.get('Authorization'), 'Bearer active')
+    assert.equal(options.headers.get('Content-Type'), 'application/json')
+    assert.equal(options.cache, 'no-store')
+    assert.ok(options.signal)
+    paths.push([path, JSON.parse(options.body)])
+    return Response.json({ detail: 'unsupported' }, { status: 405 })
+  }
+  await assert.rejects(fetchSessions(' ' + term + ' '), { status: 405 })
+  await assert.rejects(searchDocuments(term, 40), { status: 405 })
+  await assert.rejects(readChunks('doc/id', 2, 6, term), { status: 405 })
+  assert.deepEqual(paths, [
+    ['/api/sessions/search', { query: term }],
+    ['/api/documents/search', { query: term, offset: 40 }],
+    ['/api/documents/doc%2Fid/chunks', { query: term, page: 2, size: 6 }],
   ])
 })

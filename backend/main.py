@@ -9,7 +9,6 @@ import anyio
 import uvicorn
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, Request, status
-from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -18,6 +17,7 @@ from openai import AsyncOpenAI
 from pydantic import BaseModel, Field, SecretStr, StrictBool
 
 import agent
+from api_privacy import PrivateResponses, validation_details
 from approval import approval_manager
 import auth
 import chat_stream
@@ -68,6 +68,7 @@ _extra_origins = [
     if origin.strip()
 ]
 
+app.add_middleware(PrivateResponses)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_default_origins + _extra_origins,
@@ -92,7 +93,7 @@ async def validation_error(request: Request, exc: RequestValidationError):
     # FastAPI 默认会在错误详情中附带原始输入。认证请求中可能含密码和邀请码。
     if request.scope.get("endpoint") in (register, login):
         return JSONResponse({"detail": "账号信息格式不正确，请检查后重试"}, status_code=422)
-    return await request_validation_exception_handler(request, exc)
+    return JSONResponse({"detail": validation_details(exc)}, status_code=422)
 
 
 class ChatRequest(BaseModel):

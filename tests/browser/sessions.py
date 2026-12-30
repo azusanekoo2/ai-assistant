@@ -66,9 +66,11 @@ def verify_sessions(tab, base, register, capture):
     expect(pinned).to_be_visible()
     expect(recent).to_have_count(0)
     held = []
-    tab.route("**/api/sessions?q=slow", lambda route: held.append(route), times=1)
-    with tab.expect_request("**/api/sessions?q=slow"):
+    path = "**/api/sessions/search"
+    tab.route(path, lambda route: held.append(route), times=1)
+    with tab.expect_request(path) as slow:
         search.fill("slow")
+    assert slow.value.method == "POST" and slow.value.post_data_json == {"query": "slow"}
     expect(rows).to_have_count(0)
     expect(sidebar.get_by_text("正在搜索…")).to_be_visible()
     search.fill("最近")
@@ -78,7 +80,7 @@ def verify_sessions(tab, base, register, capture):
     expect(rows.first).to_have_attribute("data-session-id", second)
     expect(pinned).to_have_count(0)
 
-    tab.route("**/api/sessions?q=retry", lambda route: route.fulfill(status=503), times=1)
+    tab.route(path, lambda route: route.fulfill(status=503), times=1)
     search.fill("retry")
     expect(sidebar.get_by_role("alert")).to_contain_text("获取对话失败")
     expect(rows).to_have_count(0)

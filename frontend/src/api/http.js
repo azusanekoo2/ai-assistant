@@ -88,6 +88,14 @@ export async function authJson(path, fallback, options) {
   return data
 }
 
+// 搜索词不进入 URL 或标准访问日志。失败时禁止回退到携带原文的 GET。
+export function privateQuery(path, fallback, body, signal) {
+  return authJson(path, fallback, {
+    method: 'POST', signal, cache: 'no-store',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
+}
+
 export async function publicJson(path, fallback, options = {}) {
   const response = await request(path, fallback, options, null)
   return response.json()

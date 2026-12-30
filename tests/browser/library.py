@@ -27,7 +27,9 @@ def verify_library(tab, embed, capture):
     dialog = tab.get_by_role("dialog")
     expect(dialog.get_by_role("heading", name="资料库")).to_be_visible()
     search = dialog.get_by_label("搜索文件名或正文", exact=True)
-    search.fill("AX-725")
+    with tab.expect_request("**/api/documents/search") as lookup:
+        search.fill("AX-725")
+    assert lookup.value.method == "POST" and lookup.value.post_data_json["query"] == "AX-725"
     expect(dialog.get_by_title(title, exact=True).filter(has_text="AX-725")).to_be_visible()
     expect(dialog.get_by_role("article").filter(has_text="AX-725")).to_be_in_viewport()
     expect(dialog.locator("mark").first).to_have_text("AX-725")
@@ -59,7 +61,9 @@ def verify_library(tab, embed, capture):
     dialog.get_by_title("下一页").click()
     expect(dialog.get_by_role("article").filter(has_text="AX-725")).to_be_visible()
     inside = dialog.get_by_label("在这份文档中查找", exact=True)
-    inside.fill("值班事件")
+    with tab.expect_request("**/api/documents/*/chunks") as chunks:
+        inside.fill("值班事件")
+    assert chunks.value.method == "POST" and chunks.value.post_data_json["query"] == "值班事件"
     expect(dialog.get_by_text("匹配 1 个片段")).to_be_visible()
     dialog.get_by_text("查看上下文").click()
     expect(inside).to_have_value("")
