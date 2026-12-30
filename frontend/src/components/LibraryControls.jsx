@@ -32,7 +32,7 @@ export function Modal({ children, className, titleId, onClose }) {
   }, [])
   return (
     <dialog
-      ref={ref} aria-labelledby={titleId} onCancel={(e) => { e.preventDefault(); onClose() }}
+      ref={ref} aria-labelledby={titleId} onCancel={(e) => { e.preventDefault(); e.stopPropagation(); onClose() }}
       onClick={(e) => {
         if (e.target !== ref.current) return
         const rect = ref.current.getBoundingClientRect()
@@ -63,6 +63,9 @@ export function RemoveDialog({ library }) {
             <span className="text-amber-200">
               无法核对使用记录。<button type="button" className="underline" onClick={reload} disabled={busy}>重新检查</button>
             </span>
+          )}
+          {result?.group_count > 0 && (
+            <p className="mb-1.5 text-[#ECECEC]">将同时从 {result.group_count} 个资料组中移除。</p>
           )}
           {result && (result.total ? (
             <>

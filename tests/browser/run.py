@@ -30,6 +30,7 @@ from tests.browser.markdown import verify_images
 from tests.browser.registration import verify_registration
 from tests.browser.passages import verify_passages
 from tests.browser.history import verify_history
+from tests.browser.groups import verify_groups
 from tests.browser.streaming import verify_streaming
 from tests.browser.library import verify_library, verify_keyword, verify_semantic
 
@@ -327,6 +328,7 @@ def main():
             except Exception:
                 capture(search_tab, "failed-passages")
                 raise
+            verify_groups(browser, base, register, embed, capture)
             assert not errors, errors
         except Exception:
             for idx, page in enumerate(context.pages):

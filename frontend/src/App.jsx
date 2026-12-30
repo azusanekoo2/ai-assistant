@@ -30,6 +30,7 @@ export default function App() {
         embeddingConfigured: Boolean(health.embedding_configured),
         keywordImport: Boolean(health.keyword_import),
         passageSearch: Boolean(health.passage_search),
+        documentGroups: Boolean(health.document_groups),
         embeddingModel: health.embedding_model || '',
       })
     } catch {

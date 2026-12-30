@@ -1,9 +1,10 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
-import { ArrowLeft, BookOpen, Check, Files, FileText, Loader2, TextSearch, Upload, X } from 'lucide-react'
+import { ArrowLeft, BookOpen, Check, Files, FileText, Folders, Loader2, TextSearch, Upload, X } from 'lucide-react'
 import useDuplicateReview from '../useDuplicateReview'
 import { searchDocuments } from '../api/documents'
 import { UploadItem } from './DocumentSection'
 import { fileMeta, Highlight, iconButton, Modal, primary, SearchField, UploadButton } from './LibraryControls'
+import DocumentGroups from './DocumentGroups'
 import DocumentReader from './DocumentReader'
 import PassageSearch from './PassageSearch'
 
@@ -85,7 +86,9 @@ export default function Library({ library, onApply, backendInfo }) {
   const [passages, setPassages] = useState(false)
   const [target, setTarget] = useState(panel)
   const [detail, setDetail] = useState(Boolean(panel.id))
-  const [selection, setSelection] = useState(() => library.scope.filter((d) => !d.missing).map((d) => d.id))
+  const [selection, setSelection] = useState(() => library.scope.map((d) => d.id))
+  const [groupsOpen, setGroupsOpen] = useState(false)
+  const [groupName, setGroupName] = useState('')
   const [drag, setDrag] = useState(false)
   useEffect(() => {
     setTarget(panel)
@@ -101,7 +104,9 @@ export default function Library({ library, onApply, backendInfo }) {
   const normal = useSearch(term, documents)
   const lookup = review ? duplicates : normal
   const limit = backendInfo.maxSelected || 10
-  const chosen = documents.filter((doc) => selection.includes(doc.id))
+  const chosen = selection.map((id) => documents.find((doc) => doc.id === id)).filter(Boolean)
+  const missing = chosen.length !== selection.length
+  const canApply = !missing && chosen.length > 0 && chosen.length <= limit
   const active = lookup.results.find((d) => d.id === target.id) || lookup.results[0]
   const activeId = passages ? target.id : target.id && !term && !review ? target.id : active?.id
   const anchor = passages ? target.chunk : target.id === activeId && target.chunk ? target.chunk : active?.chunk_index
@@ -115,7 +120,19 @@ export default function Library({ library, onApply, backendInfo }) {
     setTarget({})
     if (value.trim() !== term) normal.reset()
   }
+  const applyGroup = (group) => {
+    const ids = group.documents.map((doc) => doc.id)
+    if (!ids.length || ids.length > limit || ids.some((id) => !documents.some((d) => d.id === id))) return false
+    setSelection(ids)
+    setGroupName(group.name)
+    updateSearch('')
+    setTarget({ id: ids[0] })
+    setDetail(false)
+    setGroupsOpen(false)
+    return true
+  }
   const toggle = (doc) => {
+    setGroupName('')
     setSelection((prev) => prev.includes(doc.id)
       ? prev.filter((id) => id !== doc.id)
       : [...prev, doc.id])
@@ -156,6 +173,13 @@ export default function Library({ library, onApply, backendInfo }) {
             <span className="text-xs whitespace-nowrap text-[#B4B4B4] max-[389px]:hidden">{documents.length} 份</span>
           </div>
           <div className="flex items-center gap-2">
+            {backendInfo.documentGroups && !passages && (
+              <button type="button" title="资料组" aria-label="资料组"
+                className={`${iconButton} items-center gap-1.5 text-sm ${detail ? 'hidden md:inline-flex' : 'inline-flex'}`}
+                onClick={() => { setGroupsOpen(true); setGroupName(''); library.refresh() }}>
+                <Folders className="h-4 w-4" /><span className="hidden min-[455px]:inline">资料组</span>
+              </button>
+            )}
             {!passages && (
               <div className={detail ? 'hidden md:flex' : 'flex'}>
                 <UploadButton library={library} className="inline-flex items-center gap-1.5 rounded-full whitespace-nowrap border border-[#515151] px-3.5 py-2 text-sm hover:bg-[#383838]" />
@@ -218,6 +242,17 @@ export default function Library({ library, onApply, backendInfo }) {
                       {lookup.outdated && <p>资料已有更新。<button type="button" className="underline" onClick={library.refresh}>刷新资料</button></p>}
                     </div>
                   )}
+                  {groupName && !missing && (
+                    <p role="status" className="truncate px-3 py-1.5 text-xs text-[#B4B4B4]" title={groupName}>已选用「{groupName}」</p>
+                  )}
+                  {missing && (
+                    <p role="alert" className="px-3 py-1.5 text-xs leading-relaxed text-amber-200">
+                      部分所选资料已失效。
+                      <button type="button" className="underline" onClick={() => {
+                        setGroupName(''); setSelection(chosen.map((doc) => doc.id))
+                      }}>移除失效选择</button>
+                    </p>
+                  )}
                   {pending.map((job) => <UploadItem key={job.id} job={job} queue={queue} />)}
                   {library.error && <p role="alert" className="p-2 text-xs text-rose-300">{library.error}</p>}
                   {lookup.error && (
@@ -265,13 +300,17 @@ export default function Library({ library, onApply, backendInfo }) {
           <div className="min-w-0 text-xs text-[#B4B4B4]">
             <div className="flex items-center gap-2">
               <span className="font-medium text-[#ECECEC]">已选 {chosen.length} / {limit}</span>
-              {chosen.length > 0 && <button type="button" onClick={() => setSelection([])} className="underline underline-offset-2">清空</button>}
+              {selection.length > 0 && <button type="button" onClick={() => { setGroupName(''); setSelection([]) }} className="underline underline-offset-2">清空</button>}
             </div>
             <p className="mt-1">限定时关闭联网和 MCP</p>
           </div>
-          <button type="button" className={`${primary} shrink-0`} disabled={library.locked || !chosen.length} onClick={() => onApply(chosen)}>用所选资料提问</button>
+          <button type="button" className={`${primary} shrink-0`} disabled={library.locked || !canApply} onClick={() => onApply(chosen)}>用所选资料提问</button>
         </footer>
       </div>
+      {groupsOpen && (
+        <DocumentGroups current={chosen} canSave={canApply} refreshLibrary={library.refresh}
+          onSelect={applyGroup} onClose={() => setGroupsOpen(false)} />
+      )}
     </Modal>
   )
 }
