@@ -36,27 +36,32 @@ export class ApiError extends Error {
   }
 }
 
+function ensureCurrent(session, signal) {
+  signal?.throwIfAborted()
+  // 另一标签页可能刚换号，storage 事件尚在排队，或者旧请求已完成但仍在解析正文。
+  if (session && (session !== identity || session.token !== getStoredToken())) {
+    throw new DOMException('账号已切换', 'AbortError')
+  }
+}
+
 async function request(path, fallback, options, session) {
   const headers = new Headers(options.headers)
   let { signal } = options
   if (session) {
-    if (session.token !== getStoredToken()) {
-      // 其他标签页已换号，storage 事件尚在队列中。
-      throw new DOMException('账号已切换', 'AbortError')
-    }
+    ensureCurrent(session, signal)
     headers.set('Authorization', `Bearer ${session.token}`)
     const lifetime = session.controller.signal
     signal = signal ? AbortSignal.any([signal, lifetime]) : lifetime
   }
   const response = await fetch(`${API_BASE}${path}`, { ...options, headers, signal })
-  signal?.throwIfAborted()
+  ensureCurrent(session, signal)
   if (response.ok) return response
 
   const data = await response.json().catch(() => null)
-  signal?.throwIfAborted()
+  ensureCurrent(session, signal)
   const message = typeof data?.detail === 'string'
     ? data.detail : `${fallback}（状态码 ${response.status}）`
-  if (response.status === 401 && session && session === identity && session.token === getStoredToken()) {
+  if (response.status === 401 && session) {
     setStoredToken('')
     unauthorizedCallback?.(message)
   }
@@ -76,8 +81,11 @@ export function authFetch(path, fallback, options = {}) {
 }
 
 export async function authJson(path, fallback, options) {
+  const session = identity
   const response = await authFetch(path, fallback, options)
-  return response.json()
+  const data = await response.json()
+  ensureCurrent(session, options?.signal)
+  return data
 }
 
 export async function publicJson(path, fallback, options = {}) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { authFetch, setStoredToken, setUnauthorizedHandler, getStoredToken } from '../src/api/http.js'
+import { authFetch, authJson, setStoredToken, setUnauthorizedHandler, getStoredToken } from '../src/api/http.js'
 import { retrievePassages, uploadDocument } from '../src/api/documents.js'
 
 const store = new Map()
@@ -150,4 +150,24 @@ test('passage queries use private POST bodies and require explicit semantic cons
     { query: '内部编号', document_ids: [], use_semantic: false },
     { query: '内部编号', document_ids: ['A'], use_semantic: true },
   ])
+})
+
+test('discard a successful JSON body when login, tab storage or search changes during parsing', async () => {
+  for (const action of ['login', 'other tab', 'scope']) {
+    setStoredToken('owner')
+    const body = Promise.withResolvers()
+    const started = Promise.withResolvers()
+    const controller = new AbortController()
+    globalThis.fetch = async () => ({
+      ok: true, json() { started.resolve(); return body.promise },
+    })
+    const request = authJson('/api/documents', '读取失败', { signal: controller.signal })
+    await started.promise
+    if (action === 'login') setStoredToken('another')
+    if (action === 'other tab') store.set('ai_assistant_token', 'another')
+    if (action === 'scope') controller.abort()
+    body.resolve({ documents: [{ filename: 'private' }] })
+    await assert.rejects(request, { name: 'AbortError' })
+    assert.equal(getStoredToken(), action === 'scope' ? 'owner' : 'another')
+  }
 })
