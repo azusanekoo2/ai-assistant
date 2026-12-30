@@ -65,10 +65,11 @@ def _cosine(blob, query, norm):
     if not norm or not isinstance(blob, (bytes, memoryview)) or len(blob) != query.nbytes:
         return None
     vector = np.frombuffer(blob, dtype=np.float32)
-    length = float(np.linalg.norm(vector))
+    # 一维连续 float32 的 L2 范数。与 linalg.norm 的点积、平方根及精度相同。
+    length = float(np.sqrt(vector.dot(vector)))
     if not math.isfinite(length) or length <= 0:
         return None
-    score = float(np.dot(query, vector) / (norm * length))
+    score = float(query.dot(vector) / (norm * length))
     return score if math.isfinite(score) else None
 
 
@@ -114,32 +115,46 @@ def _rank(query, query_vector, rows, top_k):
     norm = float(np.linalg.norm(q)) if q.ndim == 1 else 0.0
     if not math.isfinite(norm):
         norm = 0.0
-    scores = [(key, _cosine(blob, q, norm), coverage(text)) for key, text, blob in rows]
+    # 用紧凑的数值列保存整数行号与双精度分数。无效向量标记为 NaN，不参与任何语义排名。
+    scores = np.fromiter(
+        ((key, _cosine(blob, q, norm), coverage(text)) for key, text, blob in rows),
+        dtype=[("key", np.int64), ("vec", np.float64), ("kw", np.float64)],
+    )
+    return _fuse(scores, top_k)
 
-    # 不兼容、损坏或缺失的向量没有语义排名，不能凭 0 分挤进向量通道。
-    vector_order = sorted(
-        (i for i, (_, vec, _) in enumerate(scores) if vec is not None),
-        key=lambda i: scores[i][1], reverse=True,
-    )
-    keyword_order = sorted(
-        (i for i, (_, _, kw) in enumerate(scores) if kw > 0),
-        key=lambda i: scores[i][2], reverse=True,
-    )
-    fused = [0.0] * len(scores)
-    for order in (vector_order, keyword_order):
-        for rank, i in enumerate(order, 1):
-            fused[i] += 1 / (RRF_K + rank)
 
-    # 保留原版的四位小数和稳定同分顺序。仅在两路都未命中时过滤噪声。
-    candidates = (
-        i for i, (_, vec, kw) in enumerate(scores)
-        if kw > 0 or (vec is not None and vec >= 0.25)
-    )
-    best = nlargest(top_k, candidates, key=lambda i: round(fused[i], 4))
+def _add_ranks(fused, scores, count):
+    """稳定排序保留原文顺序。负值升序使无效向量 NaN 或未命中关键词排在有效项之后。"""
+    if not count:
+        return
+    order = np.argsort(-scores, kind="stable")[:count]
+    rank = np.arange(RRF_K + 1, RRF_K + 1 + count, dtype=np.float64)
+    np.reciprocal(rank, out=rank)
+    fused[order] += rank
+
+
+def _fuse(scores, top_k):
+    vec = scores["vec"]
+    kw = scores["kw"]
+    fused = np.zeros(len(scores), dtype=np.float64)
+    _add_ranks(fused, vec, np.count_nonzero(~np.isnan(vec)))
+    _add_ranks(fused, kw, np.count_nonzero(kw))
+    eligible = (kw > 0) | (vec >= 0.25)
+    # 原版按 Python 的 round(..., 4) 排名，相同分数按片段顺序。先用未取整分的第 k
+    # 大值排除不可能入选的项，所有可能舍入到边界的项都留到最后按原规则排序。
+    if np.count_nonzero(eligible) > top_k:
+        values = fused[eligible]
+        values.partition(-top_k)
+        cutoff = round(float(values[-top_k]), 4)
+        # 取整误差至多半个末位，保留一整个末位的余量，最终仍由 Python round 判定。
+        eligible &= fused >= cutoff - 1e-4
+    candidates = np.flatnonzero(eligible)
+    best = nlargest(top_k, candidates, key=lambda i: round(float(fused[i]), 4))
     results = []
     for i in best:
-        key, vec, kw = scores[i]
-        results.append((key, _metrics(vec, kw, fused[i])))
+        value = float(vec[i])
+        metrics = _metrics(None if math.isnan(value) else value, float(kw[i]), float(fused[i]))
+        results.append((int(scores["key"][i]), metrics))
     return results
 
 

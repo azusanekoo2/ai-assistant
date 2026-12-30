@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import gc
+import importlib.util
 from itertools import count
 import json
 import os
@@ -54,6 +55,38 @@ def seed(db, rag, path, size, dims, keyword_only=False):
     return uid, query.tolist(), model
 
 
+async def compare_searches(rag, search, other_path, repeats):
+    """交替先后次序，同一个 SQLite 库上比较两个兼容的 retrieval.py，每轮校验完整返回值。"""
+    spec = importlib.util.spec_from_file_location("previous_retrieval", other_path)
+    previous = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(previous)
+    versions = [(name, module, []) for name, module in (("before", previous), ("after", rag.retrieval))]
+    reference = await search()
+    assert reference
+    for i in range(repeats + 1):
+        for _, module, times in versions[::1 if i % 2 else -1]:
+            with patch.object(rag, "retrieval", module):
+                start = time.perf_counter()
+                hits = await search()
+                times.append(1000 * (time.perf_counter() - start))
+                assert hits == reference, "排序、分数或来源发生变化"
+    stats = {}
+    for name, module, times in versions:
+        with patch.object(rag, "retrieval", module):
+            gc.collect()
+            tracemalloc.start()
+            try:
+                assert await search() == reference
+                _, peak = tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
+            stats[name] = {
+                "median_ms": round(median(times[1:]), 2),
+                "peak_traced_mib": round(peak / (1024 ** 2), 2),
+            }
+    return stats, reference
+
+
 async def benchmark(args):
     sys.path.insert(0, str(args.backend_dir.resolve()))
     import db
@@ -80,6 +113,13 @@ async def benchmark(args):
                 return await rag.hybrid_search(uid, args.query, db_path=path)
 
             with patch.object(rag, "embed_texts", embed):
+                if args.compare_retrieval:
+                    stats, top = await compare_searches(rag, search, args.compare_retrieval, args.repeats)
+                    print(json.dumps({
+                        "chunks": size, "dimensions": len(vector), "runs": args.repeats,
+                        "query": args.query, **stats, "top": [h["content"].splitlines()[0].split()[-1] for h in top],
+                    }), flush=True)
+                    continue
                 first = await search()
                 assert first and len(first) <= (8 if args.keyword else 4)
                 timings = []
@@ -110,4 +150,8 @@ if __name__ == "__main__":
     parser.add_argument("--dimensions", type=int, default=3072)
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--backend-dir", type=Path, default=ROOT / "backend")
-    asyncio.run(benchmark(parser.parse_args()))
+    parser.add_argument("--compare-retrieval", type=Path, help="与指定的旧版 retrieval.py 在同一个临时库上交替对比")
+    args = parser.parse_args()
+    if min(*args.sizes, args.dimensions, args.repeats) < 1:
+        parser.error("规模、维度和重复次数必须大于零")
+    asyncio.run(benchmark(args))

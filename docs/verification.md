@@ -82,6 +82,30 @@ python scripts/benchmark_history.py --messages 1000 --limit 30 --repeats 10
 | 5,000 | 437.98 | 90.97 | 68.33 | 1.10 |
 | 10,000 | 1,246.48 | 295.18 | 136.48 | 2.19 |
 
+### 混合检索的排序内存
+
+在上面一轮的基础上，继续把每个片段的整型主键和两个双精度分数放在紧凑数组里，保留两路全局稳定排序、向量阈值和缺失向量的处理。最后用第 k 大的未取整分数划定候选范围，预留一个末位的误差，再用原来的 Python 四舍五入与片段顺序选出结果。排序空间仍随片段数线性增长。
+
+以下独立比较当前实现和 `c568c28`，每轮交替先后顺序，在同一临时 SQLite 库上运行相同的混合检索，逐次核对完整返回值。前四行各 15 轮，最后一行 9 轮。两次基准所处的机器负载和缓存状态会变化，应在各自的表内比较。
+
+| 片段数 × 维度 | 原中位数 ms | 新中位数 ms | 原峰值 MiB | 新峰值 MiB |
+|---|---:|---:|---:|---:|
+| 32 × 3072 | 2.57 | 2.59 | 0.05 | 0.05 |
+| 1,000 × 3072 | 18.16 | 16.22 | 0.23 | 0.08 |
+| 5,000 × 3072 | 85.98 | 79.42 | 1.10 | 0.29 |
+| 10,000 × 3072 | 175.05 | 161.46 | 2.19 | 0.56 |
+| 50,000 × 128 | 896.00 | 796.33 | 10.96 | 2.68 |
+
+```bash
+export OPENBLAS_NUM_THREADS=1
+git worktree add --detach ../ranking-base c568c28
+python scripts/benchmark_retrieval.py --compare-retrieval ../ranking-base/backend/retrieval.py --sizes 32 1000 5000 10000 --dimensions 3072 --repeats 15
+python scripts/benchmark_retrieval.py --compare-retrieval ../ranking-base/backend/retrieval.py --sizes 50000 --dimensions 128 --repeats 9
+python -m unittest tests.test_fusion -v
+```
+
+`--compare-retrieval` 会加载指定的本地 Python 模块，仅使用可信、接口一致的项目版本。另用 350 组确定性随机数据与独立实现核对，覆盖无效向量、单路命中和不同 k，单独验证四位小数的舍入边界与稳定同分。
+
 ### 不调用模型的关键词查找
 
 对比 `286524b` 和 `9f3e484`。前一版使用所有候选的完整排序，后一版在返回数量较少且单路融合分数舍入后仍严格递减时只保留最佳候选，已有足够多满分命中时提前结束。混合检索仍使用两路全局排序。两种查询均取前八条结果，预热后重复 11 次。四种规模的八组对比中，片段编号与顺序均一致。
