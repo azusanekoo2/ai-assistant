@@ -10,6 +10,7 @@ from document_store import scope_clause
 from storage import get_conn
 
 RRF_K = 60
+_WORD_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789_")
 _WORD = re.compile(r"[a-z0-9_]{2,}")
 _HAN = re.compile(r"[\u4e00-\u9fff]+")
 
@@ -23,6 +24,21 @@ def tokenize(text: str) -> set[str]:
         else:
             tokens.update(seg[i:i + 2] for i in range(len(seg) - 1))
     return tokens
+
+
+def _word_count(words, lowered):
+    """先用子串定位核对英文词边界。首个命中位于长词内部时回退完整分词，以免漏掉后文。"""
+    found = 0
+    for word in words:
+        start = lowered.find(word)
+        if start < 0:
+            continue
+        end = start + len(word)
+        if ((start and lowered[start - 1] in _WORD_CHARS)
+                or (end < len(lowered) and lowered[end] in _WORD_CHARS)):
+            return len(words.intersection(_WORD.findall(lowered)))
+        found += 1
+    return found
 
 
 def keyword_scorer(query):
@@ -39,9 +55,7 @@ def keyword_scorer(query):
     def score(text):
         count = sum(pair in text for pair in pairs)
         if words:
-            lowered = text.lower()
-            if any(word in lowered for word in words):
-                count += len(words.intersection(_WORD.findall(lowered)))
+            count += _word_count(words, text.lower())
         return count / len(tokens)
 
     return score
@@ -58,14 +72,48 @@ def _cosine(blob, query, norm):
     return score if math.isfinite(score) else None
 
 
+def _metrics(vec, keyword, score):
+    result = {
+        "vector_score": round(vec or 0.0, 4), "keyword_score": round(keyword, 4),
+        "score": round(score, 4),
+    }
+    if vec is None:
+        result["match_mode"] = "keyword"
+    return result
+
+
+def _keyword_top(rows, coverage, top_k):
+    """只保留前 k 条。满分并列按原文顺序，已有 k 条满分时后续片段无法改变答案。"""
+    def candidates():
+        remaining = top_k
+        for key, text, _ in rows:
+            kw = coverage(text)
+            if kw > 0:
+                yield key, kw
+            if kw == 1:
+                remaining -= 1
+                if not remaining:
+                    return
+
+    best = nlargest(top_k, candidates(), key=lambda item: item[1])
+    return [
+        (key, _metrics(None, kw, 1 / (RRF_K + rank)))
+        for rank, (key, kw) in enumerate(best, 1)
+    ]
+
+
 def _rank(query, query_vector, rows, top_k):
     if top_k <= 0:
         return []
+    coverage = keyword_scorer(query)
+    # 仅有关键词一路且相邻名次的 RRF 差严格大于四舍五入精度时，排序与覆盖率完全一致。
+    # 更大的 k 仍使用原算法，以保留四位小数并列后的片段顺序。
+    if query_vector is None and (RRF_K + top_k) * (RRF_K + top_k + 1) < 10000:
+        return _keyword_top(rows, coverage, top_k)
     q = np.asarray(query_vector if query_vector is not None else [], dtype=np.float32)
     norm = float(np.linalg.norm(q)) if q.ndim == 1 else 0.0
     if not math.isfinite(norm):
         norm = 0.0
-    coverage = keyword_scorer(query)
     scores = [(key, _cosine(blob, q, norm), coverage(text)) for key, text, blob in rows]
 
     # 不兼容、损坏或缺失的向量没有语义排名，不能凭 0 分挤进向量通道。
@@ -91,13 +139,7 @@ def _rank(query, query_vector, rows, top_k):
     results = []
     for i in best:
         key, vec, kw = scores[i]
-        metrics = {
-            "vector_score": round(vec or 0.0, 4), "keyword_score": round(kw, 4),
-            "score": round(fused[i], 4),
-        }
-        if vec is None:
-            metrics["match_mode"] = "keyword"
-        results.append((key, metrics))
+        results.append((key, _metrics(vec, kw, fused[i])))
     return results
 
 
@@ -120,18 +162,22 @@ def search(user_id, query, query_vector, space, model, top_k, db_path=None, docu
         conn.execute("BEGIN")
         # 先筛选本人的文档 ID，再按 (doc_id, chunk_index) 索引读取。
         # 直接把 BLOB 加入 JOIN ... ORDER BY 会让 SQLite 为大文档建立临时排序表。
+        params = (user_id, *(document_ids or []))
+        embedding = "NULL"
+        if query_vector is not None:
+            embedding = """CASE WHEN c.doc_id IN (
+                SELECT id FROM owned WHERE index_mode = 'hybrid' AND embedding_space = ? AND embedding_model = ?
+            ) THEN c.embedding END"""
+            params += (space, model)
         cursor = conn.execute(
             f"""WITH owned AS (
                    SELECT id, embedding_space, embedding_model, index_mode FROM documents d
                    WHERE d.user_id = ?{scope_clause(document_ids)}
                )
-               SELECT c.id, c.content,
-                      CASE WHEN c.doc_id IN (
-                          SELECT id FROM owned WHERE index_mode = 'hybrid' AND embedding_space = ? AND embedding_model = ?
-                      ) THEN c.embedding END
+               SELECT c.id, c.content, {embedding}
                FROM doc_chunks c WHERE c.doc_id IN (SELECT id FROM owned)
                ORDER BY c.doc_id, c.chunk_index""",
-            (user_id, *(document_ids or []), space if query_vector is not None else None, model),
+            params,
         )
         hits = _rank(query, query_vector, cursor, top_k)
         if not hits:

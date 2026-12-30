@@ -20,18 +20,18 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def seed(db, rag, path, size, dims):
+def seed(db, rag, path, size, dims, keyword_only=False):
     db.init_db(path)
     uid = db.create_user("benchmark", "unused", path)["id"]
     rng = np.random.default_rng(202612)
-    query = rng.standard_normal(dims, dtype=np.float32)
+    query = rng.standard_normal(0 if keyword_only else dims, dtype=np.float32)
     _, url, model = rag.get_embedding_config()
     text = (ROOT / "docs/sample-rag-handbook.md").read_text(encoding="utf-8").strip()
     ids = count(1)
     for start in range(0, size, 128):
         n = min(128, size - start)
         chunks = []
-        vectors = rng.standard_normal((n, dims), dtype=np.float32)
+        vectors = rng.standard_normal((n, len(query)), dtype=np.float32)
         for j in range(n):
             i = j + start
             offset = (i * 421) % len(text)
@@ -40,14 +40,16 @@ def seed(db, rag, path, size, dims):
                 prefix += "ERR-E407 维修分机\n"
                 vectors[j] += query * (0.5 + i % 7 / 10)
             chunks.append(prefix + (text + text)[offset:offset + 440])
-        job = rag.upload_index.Upload.prepare(uid, chunks, url, model)
+        # 旧版去重提交还不识别 keyword_only。保留原参数路径用于混合检索基准。
+        options = {"keyword_only": True} if keyword_only else {}
+        job = rag.upload_index.Upload.prepare(uid, chunks, url, model, **options)
         with db.get_conn(path) as conn:
             job.claim(conn)
         # 固定文档顺序，保证两次测试时 RRF 的同分顺序一致。
         with patch.object(uuid, "uuid4", return_value=uuid.UUID(int=next(ids) << 80)):
             db.create_document_with_chunks(
-                uid, f"sample-{start}.txt", sum(len(c.encode()) for c in chunks), model,
-                chunks, list(vectors), path, upload=job,
+                uid, f"sample-{start}.txt", sum(len(c.encode()) for c in chunks), "" if keyword_only else model,
+                chunks, None if keyword_only else list(vectors), path, upload=job,
             )
     return uid, query.tolist(), model
 
@@ -64,17 +66,22 @@ async def benchmark(args):
     for size in args.sizes:
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "corpus.db"
-            uid, vector, model = seed(db, rag, path, size, args.dimensions)
+            uid, vector, model = seed(db, rag, path, size, args.dimensions, args.keyword)
 
             async def embed(_texts):
+                assert not args.keyword, "unexpected embedding request"
                 return [vector], model
 
             async def search():
-                return await rag.hybrid_search(uid, "ERR-E407 维修分机", db_path=path)
+                if args.keyword:
+                    hits, state = await rag.search_passages(uid, args.query, 8, db_path=path)
+                    assert state == "not_requested"
+                    return hits
+                return await rag.hybrid_search(uid, args.query, db_path=path)
 
             with patch.object(rag, "embed_texts", embed):
                 first = await search()
-                assert first and len(first) <= 4
+                assert first and len(first) <= (8 if args.keyword else 4)
                 timings = []
                 for _ in range(args.repeats):
                     t = time.perf_counter()
@@ -87,7 +94,8 @@ async def benchmark(args):
                 _, peak = tracemalloc.get_traced_memory()
                 tracemalloc.stop()
             print(json.dumps({
-                "chunks": size, "dimensions": args.dimensions, "runs": args.repeats,
+                "chunks": size, "dimensions": len(vector), "runs": args.repeats,
+                "mode": "keyword" if args.keyword else "hybrid", "query": args.query,
                 "median_ms": round(median(timings), 2),
                 "peak_traced_mib": round(peak / (1024 ** 2), 2),
                 "top": [h["content"].splitlines()[0].split()[-1] for h in first],
@@ -96,6 +104,8 @@ async def benchmark(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--query", default="ERR-E407 维修分机")
+    parser.add_argument("--keyword", action="store_true", help="仅用本地关键词索引，返回前八条")
     parser.add_argument("--sizes", type=int, nargs="+", default=[32, 1000, 5000])
     parser.add_argument("--dimensions", type=int, default=3072)
     parser.add_argument("--repeats", type=int, default=5)

@@ -186,3 +186,50 @@ class KeywordTests(unittest.TestCase):
             q = rag._tokenize_for_keyword(query)
             expected = len(q & rag._tokenize_for_keyword(text)) / len(q) if q else 0.
             self.assertEqual(retrieval.keyword_scorer(query)(text), expected)
+
+    def test_keyword_heap_matches_full_rrf_including_rounded_ties(self):
+        rng = random.Random(812)
+        words = ["客户", "设备", "发票", "测试", "ERR", "e407", "012", "状态", "轮班"]
+        for _ in range(18):
+            count = rng.randrange(50, 190)
+            rows = [(i, " ".join(rng.sample(words, rng.randrange(0, len(words) + 1))), None)
+                    for i in range(count)]
+            query = " ".join(rng.sample(words, rng.randrange(1, 8)))
+            for k in (1, 4, 8, 12, 39, 40, 99):
+                # 零向量不产生任何有效向量分，强制走完整双路打分作为对照。
+                reference = retrieval._rank(query, [0.0], iter(rows), k)
+                self.assertEqual(retrieval._rank(query, None, iter(rows), k), reference)
+
+    def test_keyword_ranking_can_stop_at_full_coverage_but_not_partial_matches(self):
+        def stream():
+            yield 1, "代码 ERR", None
+            yield 2, "代码 ERR-E407", None
+            yield 3, "ERR E407", None
+            yield 4, "ERR-E407 代码", None
+            raise AssertionError("两条满分命中后不应继续扫描")
+
+        hits = retrieval._rank("ERR-E407 代码", None, stream(), 2)
+        self.assertEqual([key for key, _ in hits], [2, 4])
+        self.assertEqual([h["score"] for _, h in hits], [round(1 / 61, 4), round(1 / 62, 4)])
+        self.assertEqual(retrieval._rank("%", None, [(1, "100%", None)], 3), [])
+
+    def test_semantic_ranking_never_uses_keyword_early_exit(self):
+        rows = [(1, "维修", np.array([0.0, 1.0], dtype=np.float32).tobytes()),
+                (2, "维修", np.array([0.5, 0.5], dtype=np.float32).tobytes()),
+                (3, "维修", np.array([1.0, 0.0], dtype=np.float32).tobytes())]
+        with patch.object(retrieval, "_keyword_top", side_effect=AssertionError):
+            hits = retrieval._rank("维修", [1., 0.], rows, 1)
+        self.assertEqual(len(hits), 1)
+        self.assertNotIn("match_mode", hits[0][1])
+
+    def test_word_boundaries_match_tokenizer_with_embedded_and_later_valid_codes(self):
+        samples = [
+            "ERRABC then ERR-E407", "报告 ERR_E407 和 ERR-E407，两次 ERR",
+            "xxe407 E40777 E407_ 下一段: E407", "中文ERR-XQZ987 中文", "𝟚ERR甲E407", "ĠERR",
+            "a" * 500 + " AX_10", "123ERR 123e407", "%_err_%", "Foo-Bar 错误编号",
+        ]
+        for query in ("ERR-E407", "ERR_E407", "ax_10", "foo bar", "xqz987 ERR 中文"):
+            tokens = retrieval.tokenize(query)
+            coverage = retrieval.keyword_scorer(query)
+            for text in samples:
+                self.assertEqual(coverage(text), len(tokens & retrieval.tokenize(text)) / len(tokens))
