@@ -102,6 +102,13 @@ def delete_document(
             "DELETE FROM doc_chunks WHERE doc_id IN (SELECT id FROM documents WHERE id = ? AND user_id = ?)",
             (doc_id, user_id),
         )
+        # 删除文件会级联移除组成员。同步推进版本，拒绝其他标签页基于旧选择的覆盖。
+        conn.execute(
+            """UPDATE document_groups SET revision = revision + 1, updated_at = ?
+               WHERE user_id = ? AND id IN (
+                   SELECT group_id FROM document_group_members WHERE user_id = ? AND doc_id = ?
+               )""", (now_iso(), user_id, user_id, doc_id),
+        )
         cursor = conn.execute(
             "DELETE FROM documents WHERE id = ? AND user_id = ?",
             (doc_id, user_id),

@@ -142,6 +142,7 @@ def health_check():
         "embedding_configured": rag.is_embedding_configured(),
         "keyword_import": True,
         "passage_search": True,
+        "document_groups": True,
         "embedding_model": embedding_model,
         "max_selected_documents": MAX_SELECTED_DOCUMENTS,
         "max_focus_excerpts": document_focus.MAX_EXCERPTS,

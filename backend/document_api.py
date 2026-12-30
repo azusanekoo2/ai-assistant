@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 import auth
 import db
 from document_focus import DocumentIds
+import document_groups
 import document_store
 import rag
 import retrieval
@@ -258,3 +259,65 @@ def rename_document(
     if not renamed:
         raise HTTPException(status_code=404, detail="文档不存在或已被删除")
     return renamed
+
+# ==================== 保存与复用常用资料选择 ====================
+
+
+class CreateGroup(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=document_groups.NAME_LIMIT)
+    document_ids: DocumentIds
+
+
+class UpdateGroup(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    revision: int = Field(strict=True, ge=1)
+    name: str | None = Field(default=None, min_length=1, max_length=document_groups.NAME_LIMIT)
+    document_ids: DocumentIds | None = None
+
+
+def _group_result(operation, *args, **kwargs):
+    try:
+        result = operation(*args, **kwargs)
+    except document_groups.GroupMissing as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except document_groups.GroupConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return JSONResponse(result if result is not None else {"ok": True}, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/api/document-groups", summary="列出本人保存的资料组和当前文档名称")
+def list_document_groups(current_user: dict = Depends(auth.get_current_user)):
+    groups = document_groups.list_groups(current_user["id"])
+    return JSONResponse({"groups": groups}, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/api/document-groups", summary="将所选文档保存为资料组")
+def create_document_group(req: CreateGroup, current_user: dict = Depends(auth.get_current_user)):
+    return _group_result(document_groups.create_group, current_user["id"], req.name, req.document_ids)
+
+
+@router.get("/api/document-groups/{group_id}", summary="选用资料组前检查成员和版本")
+def get_document_group(
+    group_id: str, revision: int | None = Query(default=None, ge=1),
+    current_user: dict = Depends(auth.get_current_user),
+):
+    return _group_result(document_groups.get_group, current_user["id"], group_id, revision)
+
+
+@router.patch("/api/document-groups/{group_id}", summary="更新本人资料组名称或选择范围")
+def update_document_group(group_id: str, req: UpdateGroup, current_user: dict = Depends(auth.get_current_user)):
+    return _group_result(
+        document_groups.update_group, current_user["id"], group_id, req.revision,
+        name=req.name, ids=req.document_ids,
+    )
+
+
+@router.delete("/api/document-groups/{group_id}", summary="仅删除资料组，不删除原文档")
+def delete_document_group(
+    group_id: str, revision: int = Query(ge=1),
+    current_user: dict = Depends(auth.get_current_user),
+):
+    return _group_result(document_groups.delete_group, current_user["id"], group_id, revision)

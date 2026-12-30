@@ -13,6 +13,7 @@ from session_store import (
     list_sessions, message_page, search_sessions,
 )
 from storage import DEFAULT_DB_PATH, get_conn, get_db_path, now_iso as _now_iso
+import document_groups
 import upload_index
 
 
@@ -131,9 +132,8 @@ def init_db(db_path: Path | None = None) -> None:
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_session_recent ON sessions(user_id, updated_at DESC, id DESC)"
         )
-        conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_documents_owner_id ON documents(user_id, id)"
-        )
+        # 资料组同时建立文档所有者的联合唯一索引，兼容旧库、无需重建原表。
+        document_groups.initialize(conn)
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_chunks_doc_position ON doc_chunks(doc_id, chunk_index)"
         )

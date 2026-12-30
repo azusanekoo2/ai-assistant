@@ -319,6 +319,10 @@ def document_references(user_id, doc_id, *, limit=5, offset=0, db_path=None):
             "SELECT 1 FROM documents WHERE user_id = ? AND id = ?", (user_id, doc_id),
         ).fetchone():
             return None
+        memberships = conn.execute(
+            "SELECT COUNT(*) FROM document_group_members WHERE user_id = ? AND doc_id = ?",
+            (user_id, doc_id),
+        ).fetchone()[0]
         # 文档 ID 为十六进制，先跳过不含 ID 的旧消息，再逐项核对结构化引用。
         # 仅包含文件名或内容中的同一段字符不会被计入，损坏的 JSON 也不影响其余结果。
         rows = conn.execute(
@@ -351,6 +355,7 @@ def document_references(user_id, doc_id, *, limit=5, offset=0, db_path=None):
                 entry.update(last_message_id=row["message_id"], last_used_at=row["created_at"])
     ordered = sorted(sessions.values(), key=lambda entry: -entry["last_message_id"])
     return {
+        **({"group_count": memberships} if memberships else {}),
         "sessions": ordered[offset:offset + limit],
         "total": len(ordered), "has_more": offset + limit < len(ordered),
         "questions": sum(s["questions"] for s in ordered),
