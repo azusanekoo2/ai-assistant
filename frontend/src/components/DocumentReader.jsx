@@ -1,3 +1,5 @@
+import { pdfPages } from '../pdfPages'
+import PdfPageJump from './PdfPageJump'
 import { useEffect, useRef, useState } from 'react'
 import { Bookmark, Check, FileText, Loader2, MessageSquare, MessagesSquare, Pencil, Trash2, X } from 'lucide-react'
 import { focusScope } from '../documentScope'
@@ -180,6 +182,7 @@ export default function DocumentReader({
           )}
           <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-[#B4B4B4]">
             <span>{fileMeta(doc)} · {new Date(doc.created_at).toLocaleDateString('zh-CN')}</span>
+            {!related && <PdfPageJump doc={result?.document} onJump={showContext} />}
             {!readOnly && <button type="button" disabled={library.locked || busy} className="flex items-center gap-1.5 rounded-full bg-[#363636] px-3 py-1.5 text-[#ECECEC] hover:bg-[#424242] disabled:opacity-50" onClick={() => onApply([doc])}>
               <MessageSquare className="h-3.5 w-3.5" />仅问这份
             </button>}
@@ -210,6 +213,7 @@ export default function DocumentReader({
               >
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-1 text-xs text-[#B4B4B4]">
                   <span>片段 {chunk.chunk_index}</span>
+                  {chunk.pdf_pages && <span className="min-w-0 break-all">{pdfPages(chunk.pdf_pages)}</span>}
                   <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
                     {clean && <button type="button" className="text-[#DCDCDC] hover:underline" onClick={() => showContext(chunk.chunk_index)}>查看上下文</button>}
                     {!readOnly && backendInfo.focusLimit && (

@@ -9,7 +9,7 @@ import sqlite3
 import unittest
 from unittest.mock import patch
 
-from tests.test_document_errors import pdf
+from tests.container.pdf_fixture import pdf
 from tests.test_document_focus import FocusFixture
 from tests.semantic_fixtures import SemanticCase
 import agent

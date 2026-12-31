@@ -199,3 +199,9 @@ export function compareDocuments(ids, { offset, includeEqual }, signal) {
     { document_ids: ids, include_equal: includeEqual, offset, limit: COMPARISON_PAGE_SIZE },
     AbortSignal.any([identitySignal(signal), AbortSignal.timeout(30_000)]))
 }
+
+export function locatePdfPage(id, page, signal) {
+  return authJson(`/api/documents/${encodeURIComponent(id)}/pdf-pages/${page}`, '定位 PDF 页码失败', {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]), cache: 'no-store',
+  })
+}

@@ -1,3 +1,4 @@
+import { pdfSuffix } from '../pdfPages'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, FileSearch, Loader2, RefreshCw, X } from 'lucide-react'
 import { inspectFiles, summarizeReview } from '../importReview'
@@ -32,7 +33,7 @@ function FileRow({ row, mode, busy, onToggle }) {
           {error && <p className="text-rose-200">{error}</p>}
           {data && (
             <>
-              <p>{data.format} · {count(data.characters)} 字符 · {count(data.chunk_count)} 个片段</p>
+              <p>{data.format}{data.pdf_page_count && ` · ${count(data.pdf_page_count)} 页`} · {count(data.characters)} 字符 · {count(data.chunk_count)} 个片段</p>
               <p className={checked ? 'text-[#ECECEC]' : ''}>{disposition(row, mode)}</p>
               {eligible && other.status === 'completed' && (
                 <p className="text-amber-200">另一种索引已有「{other.filename}」。继续会单独保存一份。</p>
@@ -47,10 +48,11 @@ function FileRow({ row, mode, busy, onToggle }) {
                 <div className="space-y-3 py-2">
                   {data.samples.map((sample) => (
                     <div key={sample.chunk_index} className="rounded-xl bg-[#2D2D2D] px-3 py-2.5">
-                      <span>片段 {sample.chunk_index}</span>
+                      <span>片段 {sample.chunk_index}{pdfSuffix(sample)}</span>
                       <p className="mt-1.5 text-sm leading-6 whitespace-pre-wrap text-[#ECECEC]">{sample.content}</p>
                     </div>
                   ))}
+                  {data.pdf_page_count && <p>这里的页码来自本次文件。复用时保留资料库中原文件的页码。</p>}
                   <p>切片合计 {count(data.index_characters)} 字符，包含相邻片段的重叠部分。</p>
                 </div>
               </details>

@@ -1,0 +1,54 @@
+"""断网容器启动和重启后的文档预检、分页筛选与 PDF 物理页号。"""
+
+import hashlib
+
+from pdf_fixture import pdf
+
+
+def verify_alias(api, user, doc_id, other=None):
+    raw = "evidence".encode("utf-16")
+    path = "/api/documents/preflight"
+    digest = {"kind": "utf16", "size": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+    if other:
+        assert api(path, digest, token=user)["status"] == "missing"
+        same = api("/api/documents", raw, token=user, upload=True)
+        assert same["reused"] and same["id"] == doc_id
+        assert api(path, digest, token=other)["status"] == "missing"
+    assert api(path, digest, token=user)["document"]["id"] == doc_id
+
+
+def verify_pdf(api, user, *, other=None, pdf_id=None):
+    base = "/api/documents"
+    if other:
+        raw = pdf("first", "", "third")
+        doc = api(base + "/keyword", raw, token=user, upload=True, filename="manual.pdf")
+        assert doc["index_mode"] == "keyword" and not doc["reused"]
+        pdf_id = doc["id"]
+
+    path = base + "/" + pdf_id
+    result = api(path + "/chunks", token=user)
+    assert result["document"]["pdf_page_count"] == 3
+    assert result["chunks"][0]["pdf_pages"] == [1, 3]
+    assert api(path + "/pdf-pages/2", token=user) == {
+        "page_count": 3, "page": 2, "first_chunk": None, "last_chunk": None,
+    }
+    assert api(path + "/pdf-pages/3", token=user)["first_chunk"] == 1
+    first = api(base + "?limit=1", token=user)
+    assert first["total"] == 3 and len(first["documents"]) == 1
+    second = api(base + "/page", {"cursor": first["next_cursor"]}, token=user)
+    docs = first["documents"] + second["documents"]
+    assert len({row["id"] for row in docs}) == 3 and not second["next_cursor"]
+    filters = {"file_type": "pdf", "index_mode": "keyword", "query": "THIRD", "search_in": "content"}
+    hits = api(base + "/page", filters, token=user)["documents"]
+    assert len(hits) == 1 and hits[0]["id"] == pdf_id and hits[0]["pdf_pages"] == [1, 3]
+    ids = {"document_ids": [pdf_id]}
+    assert api(base + "/resolve", ids, token=user)["documents"][0]["filename"] == "manual.pdf"
+    if other:
+        api(path + "/pdf-pages/2", token=other, expected=404)
+        assert api(base + "/page", filters, token=other)["documents"] == []
+        assert api(base + "/resolve", ids, token=other)["documents"] == []
+        print("PASS paged catalog, PDF references, blank page and owner-only page lookup")
+        return pdf_id
+    api(path, token=user, method="DELETE")
+    api(path + "/pdf-pages/1", token=user, expected=404)
+    print("PASS retained PDF page numbers and catalog filters after restart, removed with document")

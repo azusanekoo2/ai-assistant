@@ -1,3 +1,4 @@
+import { pdfSuffix } from '../pdfPages'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Loader2, Search } from 'lucide-react'
 import { retrievePassages } from '../api/documents'
@@ -148,7 +149,7 @@ export default function PassageSearch({
                 className={`mb-1 block w-full rounded-xl px-3 py-3 text-left ${current ? 'bg-[#343434]' : 'hover:bg-[#2A2A2A]'}`}
                 onClick={() => onOpen(hitTarget(hit), true)}>
                 <span className="block truncate pr-7 text-sm font-medium text-[#ECECEC]" title={name}>{name}</span>
-                <span className="mt-1 block text-xs text-[#B4B4B4]">片段 {hit.chunk_index} · {method[hit.match_mode]}</span>
+                <span className="mt-1 block text-xs text-[#B4B4B4]">片段 {hit.chunk_index}{pdfSuffix(hit)} · {method[hit.match_mode]}</span>
                 <span className="mt-1.5 line-clamp-3 break-all text-xs leading-relaxed text-[#D4D4D4]">
                   <Highlight text={preview(hit)} term={hit.matched_terms} />
                 </span>

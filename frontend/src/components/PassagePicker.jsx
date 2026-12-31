@@ -1,3 +1,4 @@
+import { pdfSuffix } from '../pdfPages'
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { ArrowRight, Check, Loader2, Plus, X } from 'lucide-react'
 import { previewPassages } from '../api/documents'
@@ -115,7 +116,7 @@ function Review({ library, onApply }) {
             <article key={`${item.doc_id}-${item.chunk_index}`} className="border-b border-[#393939] py-4 last:border-none">
               <div className="flex items-start justify-between gap-3 text-xs text-[#B4B4B4]">
                 <div className="min-w-0 space-y-1">
-                  <div>{data && `选段 ${i + 1} · `}片段 {item.chunk_index}</div>
+                  <div>{data && `选段 ${i + 1} · `}片段 {item.chunk_index}{pdfSuffix(item)}</div>
                   <h3 className="text-sm font-medium text-[#ECECEC] [overflow-wrap:anywhere]">{item.filename}</h3>
                 </div>
                 <button type="button" onClick={() => remove(item)} className={iconButton}

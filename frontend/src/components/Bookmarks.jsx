@@ -1,3 +1,4 @@
+import { pdfSuffix } from '../pdfPages'
 import { useEffect, useRef, useState } from 'react'
 import { Bookmark, ChevronLeft, ChevronRight, Loader2, Pencil, RefreshCw, X } from 'lucide-react'
 import { BOOKMARK_LIMIT, searchBookmarks } from '../api/bookmarks'
@@ -14,7 +15,7 @@ function Entry({ item, term, onOpen, onEdit }) {
           <h3 className="mb-1 truncate text-sm font-medium text-[#ECECEC]" title={item.filename}>
             <Highlight text={item.filename} term={term} />
           </h3>
-          <span>片段 {item.chunk_index} · </span>
+          <span className="break-all">片段 {item.chunk_index}{pdfSuffix(item)} · </span>
           <time dateTime={item.updated_at} title={date.toLocaleString('zh-CN')}>{date.toLocaleDateString('zh-CN')}</time>
         </div>
         <button type="button" title="编辑收藏" aria-label={`编辑 ${item.filename} 片段 ${item.chunk_index} 的收藏`}

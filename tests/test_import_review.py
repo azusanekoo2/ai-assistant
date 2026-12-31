@@ -16,7 +16,7 @@ import auth
 import db
 import rag
 import upload_index
-from tests.test_document_errors import pdf
+from tests.container.pdf_fixture import pdf
 
 
 class ImportReviewFixture(unittest.TestCase):

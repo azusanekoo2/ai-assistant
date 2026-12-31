@@ -1,3 +1,4 @@
+import { pdfPages } from '../pdfPages'
 import { useEffect, useRef, useState } from 'react'
 import { Bookmark, Loader2, X } from 'lucide-react'
 import { bookmarkAt, NOTE_LIMIT, removeBookmark, saveBookmark } from '../api/bookmarks'
@@ -114,6 +115,7 @@ export default function BookmarkEditor({ identity, docId, index, initial, onClos
                 <p className="flex gap-2 text-xs text-[#B4B4B4]">
                   <span className="truncate" title={item.filename}>{item.filename}</span><span className="shrink-0">片段 {index}</span>
                 </p>
+                {item.pdf_pages && <p className="break-all text-xs text-[#B4B4B4]">{pdfPages(item.pdf_pages)}</p>}
                 <blockquote className="max-h-28 overflow-y-auto rounded-xl bg-[#2F2F2F] p-3 text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{item.content}</blockquote>
               </div>
             )}

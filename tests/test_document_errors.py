@@ -1,6 +1,5 @@
 """只把明确的输入错误返回给上传者，供应商与解析器异常不回显。"""
 
-import io
 import os
 from pathlib import Path
 import sys
@@ -9,34 +8,13 @@ import unittest
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from pypdf import PdfWriter
-from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+
+from tests.container.pdf_fixture import pdf
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 import auth
 import db
 import rag
-
-
-def pdf(*lines, locked=False):
-    writer = PdfWriter()
-    for line in lines:
-        page = writer.add_blank_page(width=144, height=144)
-        if not line:
-            continue
-        font = DictionaryObject({NameObject(k): NameObject(v) for k, v in (
-            ("/Type", "/Font"), ("/Subtype", "/Type1"), ("/BaseFont", "/Helvetica"))})
-        page[NameObject("/Resources")] = DictionaryObject({
-            NameObject("/Font"): DictionaryObject({NameObject("/F"): font})
-        })
-        stream = DecodedStreamObject()
-        stream.set_data(f"BT /F 12 Tf 12 100 Td ({line}) Tj ET".encode())
-        page[NameObject("/Contents")] = stream
-    if locked:
-        writer.encrypt("fixture")
-    dest = io.BytesIO()
-    writer.write(dest)
-    return dest.getvalue()
 
 
 class FileTests(unittest.TestCase):

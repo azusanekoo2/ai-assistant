@@ -1,6 +1,5 @@
 """仅在隔离的本地验证容器内执行。标准库模拟兼容对话与向量服务，真实调用 SDK。"""
 
-import hashlib
 from http.server import ThreadingHTTPServer
 import json
 import os
@@ -16,12 +15,14 @@ if os.environ.get("LOCAL_SMOKE_TEST") != "1" or os.environ.get("DB_PATH") != "/a
     raise SystemExit("仅供本地 smoke 容器使用")
 
 from offline_provider import OfflineProvider
+from library_checks import verify_alias, verify_pdf
 
 BASE = "http://127.0.0.1:8000"
 STATE = Path("/app/data/smoke-state.json")
 
 
-def api(path, data=None, *, token=None, method=None, expected=200, upload=False, background=False, form=None):
+def api(path, data=None, *, token=None, method=None, expected=200, upload=False, background=False, form=None,
+        filename="sample.md"):
     headers = {"Prefer": "respond-async"} if background else {}
     if token:
         headers["Authorization"] = f"Bearer {token}"
@@ -34,8 +35,10 @@ def api(path, data=None, *, token=None, method=None, expected=200, upload=False,
             f'--OfflineTest\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode()
             for key, value in (form or {}).items()
         )
-        data = fields + (b'--OfflineTest\r\nContent-Disposition: form-data; name="file"; filename="sample.md"\r\n'
-                b'Content-Type: text/plain\r\n\r\n' + data + b"\r\n--OfflineTest--\r\n")
+        mime = "application/pdf" if filename.endswith(".pdf") else "text/plain"
+        header = (f'--OfflineTest\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+                  f'Content-Type: {mime}\r\n\r\n')
+        data = fields + header.encode() + data + b"\r\n--OfflineTest--\r\n"
     request = Request(BASE + path, data=data, headers=headers, method=method)
     try:
         with urlopen(request, timeout=20) as response:
@@ -52,18 +55,6 @@ def api(path, data=None, *, token=None, method=None, expected=200, upload=False,
     except HTTPError as exc:
         assert exc.code == expected, (path, exc.code, exc.read(160))
         return None
-
-
-def verify_alias(user, doc_id, other=None):
-    raw = "evidence".encode("utf-16")
-    path = "/api/documents/preflight"
-    digest = {"kind": "utf16", "size": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
-    if other:
-        assert api(path, digest, token=user)["status"] == "missing"
-        same = api("/api/documents", raw, token=user, upload=True)
-        assert same["reused"] and same["id"] == doc_id
-        assert api(path, digest, token=other)["status"] == "missing"
-    assert api(path, digest, token=user)["document"]["id"] == doc_id
 
 
 def import_checked(user, other):
@@ -234,7 +225,7 @@ def verify():
         user = api("/api/auth/register", state)["token"]
         other = api("/api/auth/register", {"username": "smoke_other", "password": secrets.token_urlsafe(16)})["token"]
         doc = import_checked(user, other)
-        verify_alias(user, doc["id"], other)
+        verify_alias(api, user, doc["id"], other)
         assert not doc["reused"] and OfflineProvider.calls == 1
         copy = api("/api/documents", b"evidence", token=user, upload=True)
         assert copy["reused"] and doc["id"] == copy["id"] and OfflineProvider.calls == 1
@@ -296,6 +287,8 @@ def verify():
         assert OfflineProvider.chats == 4 and OfflineProvider.calls == 8
         assert api("/api/health")["passage_focus"]
         state["picked"] = check_picked(user, other, doc["id"], upgraded)
+        state["pdf"] = verify_pdf(api, user, other=other)
+        assert OfflineProvider.calls == 8 and OfflineProvider.chats == 5
         STATE.write_text(json.dumps({**state, "id": doc["id"], "upgraded": upgraded, "session": session}))
         print("PASS image, static assets, MCP, JWT, real SDK embeddings, async upgrade, revision rebuild, UTF-16 reuse, scoped SSE, truncation, overview, ownership, search, exact passages, import review")
     else:
@@ -305,8 +298,10 @@ def verify():
         group_id = state.pop("group")
         session = state.pop("session")
         picked = state.pop("picked")
+        pdf_id = state.pop("pdf")
         user = api("/api/auth/login", state)["token"]
-        verify_alias(user, doc_id)
+        verify_alias(api, user, doc_id)
+        verify_pdf(api, user, pdf_id=pdf_id)
         docs = api("/api/documents", token=user)["documents"]
         assert {d["id"] for d in docs} == {doc_id, upgraded}
         assert all(d["index_mode"] == "hybrid" for d in docs)

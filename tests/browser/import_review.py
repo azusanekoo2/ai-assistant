@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from playwright.sync_api import expect
 
-from tests.test_document_errors import pdf
+from tests.container.pdf_fixture import pdf
 
 INSPECT = "**/api/documents/import/inspect"
 CONFIRM = "**/api/documents/import/confirm"

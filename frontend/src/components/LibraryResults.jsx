@@ -1,3 +1,4 @@
+import { pdfSuffix } from '../pdfPages'
 import { Fragment, useEffect, useRef } from 'react'
 import { Check, ChevronLeft, ChevronRight, FileText } from 'lucide-react'
 import { UploadItem } from './DocumentSection'
@@ -14,7 +15,7 @@ function LibraryRow({ doc, current, term, checked, disabled, onToggle, onOpen })
       <button type="button" aria-current={current ? 'true' : undefined} title={doc.filename} onClick={onOpen} className="min-w-0 flex-1 py-3 text-left">
         <span className="block truncate text-sm font-medium text-[#ECECEC]"><Highlight text={doc.filename} term={term} /></span>
         <span className="mt-1 flex flex-wrap items-center gap-1 text-xs text-[#ABABAB]">
-          <FileText className="h-3 w-3" />{fileMeta(doc)}
+          <FileText className="h-3 w-3" />{fileMeta(doc)}{pdfSuffix(doc)}
         </span>
         {doc.group && (
           <span className="mt-1 block truncate text-xs text-[#ABABAB]">

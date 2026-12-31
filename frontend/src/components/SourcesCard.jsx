@@ -1,3 +1,4 @@
+import { pdfSuffix } from '../pdfPages'
 import { useState } from 'react'
 import { externalUrl } from '../externalLinks'
 import { sourceMatch } from '../documentScope'
@@ -98,7 +99,7 @@ export default function SourcesCard({ sources, onRead }) {
               >
                 <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[#9B9B9B]">
                   <span className="break-all font-medium text-[#ECECEC]">
-                    {src.match_mode === 'passages' && `选段 ${idx + 1} · `}{src.filename}（片段 {src.chunk_index}）
+                    {src.match_mode === 'passages' && `选段 ${idx + 1} · `}{src.filename}（片段 {src.chunk_index}）{pdfSuffix(src)}
                   </span>
                   <span>
                     {sourceMatch(src)}
@@ -114,7 +115,7 @@ export default function SourcesCard({ sources, onRead }) {
                       查看上下文 <ChevronRight className="h-3.5 w-3.5" />
                     </button>
                   )}
-                  {src.content && <CopyButton label="复制引用" text={`${src.filename}（片段 ${src.chunk_index}）\n${src.content}`} />}
+                  {src.content && <CopyButton label="复制引用" text={`${src.filename}（片段 ${src.chunk_index}）${pdfSuffix(src)}\n${src.content}`} />}
                 </div>
               </div>
             )

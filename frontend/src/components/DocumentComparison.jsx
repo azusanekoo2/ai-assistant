@@ -1,3 +1,4 @@
+import { pdfSuffix } from '../pdfPages'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowLeftRight, ChevronLeft, ChevronRight, Columns2, Loader2, X } from 'lucide-react'
 import { COMPARISON_PAGE_SIZE, compareDocuments } from '../api/documents'
@@ -29,7 +30,7 @@ function Side({ left, doc, item, other, inspect }) {
   return (
     <div className="min-w-0 space-y-2.5 rounded-xl bg-[#2D2D2D] p-3.5">
       <div className="flex items-center justify-between gap-2 text-xs text-[#B4B4B4]">
-        <span>{name} · 片段 {item.chunk_index}</span>
+        <span className="min-w-0 break-all">{name} · 片段 {item.chunk_index}{pdfSuffix(item)}</span>
         <button type="button" className="py-1 text-[#ECECEC] underline-offset-2 hover:underline"
           aria-label={`查看${name}原文片段 ${item.chunk_index}`} onClick={() => inspect({ id: doc.id, index: item.chunk_index, name })}>
           查看原文
