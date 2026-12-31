@@ -1,20 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, Download, Loader2 } from 'lucide-react'
 import { exportSession } from '../api/chat'
+import { saveFile } from '../download'
 import { identitySignal } from '../api/http'
-
-function saveFile(file, format) {
-  const url = URL.createObjectURL(file)
-  try {
-    const link = document.createElement('a')
-    link.href = url
-    const stamp = new Date().toISOString().slice(0, 19).replace(/[:-]/g, '') + 'Z'
-    link.download = `conversation-${stamp}.${format}`
-    link.click()
-  } finally {
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-  }
-}
 
 export default function SessionExport({ session, disabled, changed, setExporting, onConflict }) {
   const [open, setOpen] = useState(false)
@@ -37,7 +25,7 @@ export default function SessionExport({ session, disabled, changed, setExporting
       const signal = identitySignal(AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]))
       const file = await exportSession(session.id, session.revision, kind, includeSources, signal)
       signal.throwIfAborted()
-      saveFile(file, kind)
+      saveFile(file, kind, 'conversation')
       setStarted(true)
     } catch (err) {
       if (err.name === 'AbortError' || controller.signal.aborted) return

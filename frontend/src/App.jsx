@@ -34,6 +34,7 @@ export default function App() {
         passageFocus: Boolean(health.passage_focus),
         documentGroups: Boolean(health.document_groups),
         bookmarks: Boolean(health.bookmarks),
+        bookmarkExport: health.bookmark_export === true,
         documentComparison: Boolean(health.document_comparison),
         sessionManagement: Boolean(health.session_management),
         sessionExport: Boolean(health.session_export),

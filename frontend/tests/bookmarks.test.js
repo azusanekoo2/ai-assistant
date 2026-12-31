@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { bookmarkAt, saveBookmark, removeBookmark, searchBookmarks } from '../src/api/bookmarks.js'
+import { bookmarkAt, exportBookmarks, previewBookmarks, saveBookmark, removeBookmark, searchBookmarks } from '../src/api/bookmarks.js'
 import { deleteDocument } from '../src/api/documents.js'
 import { setStoredToken } from '../src/api/http.js'
 
@@ -79,4 +79,77 @@ test('stale notes and deletion acknowledgements are never retried automatically'
     () => deleteDocument('d', 1),
   ]) await assert.rejects(invoke(), { status: 409, message: '版本已更新' })
   assert.equal(calls, 3)
+})
+
+test('bookmark export filters match the list but exclude pagination and require explicit field opt-ins', async () => {
+  const request = { query: '  私密检索  ', onlyNotes: true, documentIds: ['private/id'], limit: 8, offset: 16 }
+  const plan = 'a'.repeat(64)
+  const info = { total: 18, document_count: 1, note_count: 18, plan_id: plan }
+  const signal = new AbortController().signal
+  const body = { query: '私密检索', document_ids: ['private/id'], only_notes: true }
+  const calls = []
+  setStoredToken('user')
+  globalThis.fetch = async (url, options) => {
+    assert.equal(options.method, 'POST')
+    assert.equal(options.cache, 'no-store')
+    assert.equal(options.headers.get('Authorization'), 'Bearer user')
+    assert.equal(options.headers.get('Content-Type'), 'application/json')
+    assert.equal(options.signal.aborted, false)
+    calls.push([url, JSON.parse(options.body)])
+    if (url.endsWith('/preview')) return Response.json(info)
+    return Response.json({ ok: true })
+  }
+  assert.deepEqual(await previewBookmarks(request, signal), info)
+  const format = 'json'
+  const first = await exportBookmarks(request, { plan, format, includeContent: 'true', includeNotes: 1 }, signal)
+  assert.deepEqual(JSON.parse(await first.text()), { ok: true })
+  await exportBookmarks(request, { plan, format, includeContent: true, includeNotes: true }, signal)
+  const accepted = { ...body, plan_id: plan, format, confirmed: true }
+  assert.deepEqual(calls, [
+    ['/api/bookmarks/export/preview', body],
+    ['/api/bookmarks/export', { ...accepted, include_content: false, include_notes: false }],
+    ['/api/bookmarks/export', { ...accepted, include_content: true, include_notes: true }],
+  ])
+})
+
+test('malformed previews, unsupported downloads and stale plans never trigger an automatic fallback', async () => {
+  setStoredToken('user')
+  const signal = new AbortController().signal
+  const request = { query: '' }
+  const plan = '8'.repeat(64)
+  const info = { total: 9, document_count: 3, note_count: 2, plan_id: plan }
+  for (const patch of [{ note_count: 10 }, { total: -1 }, { plan_id: null }, { total: 0 },
+    { document_count: 0 }, { document_count: 12 }, { plan_id: {} }, { total: '9' }]) {
+    globalThis.fetch = async () => Response.json({ ...info, ...patch })
+    await assert.rejects(previewBookmarks(request, signal), /核对收藏失败/)
+  }
+  let calls = 0
+  globalThis.fetch = async () => {
+    calls++
+    return calls === 1 ? new Response('<html>not a file</html>', { headers: { 'Content-Type': 'text/html' } })
+      : Response.json({ detail: '重新核对' }, { status: 409 })
+  }
+  await assert.rejects(exportBookmarks(request, { plan: 'abc', format: 'txt' }, signal), /重新核对/)
+  await assert.rejects(exportBookmarks(request, { plan, format: 'html' }, signal), /下载格式/)
+  assert.equal(calls, 0)
+  await assert.rejects(exportBookmarks(request, { plan, format: 'txt' }, signal), /导出内容无效/)
+  await assert.rejects(exportBookmarks(request, { plan, format: 'json' }, signal), { status: 409 })
+  assert.equal(calls, 2)
+})
+
+test('switching account while downloading sensitive bookmark data rejects the previous file', async () => {
+  setStoredToken('first')
+  const reading = Promise.withResolvers()
+  const file = Promise.withResolvers()
+  globalThis.fetch = async (_, options) => ({
+    ok: true, blob() { reading.resolve(options.signal); return file.promise },
+  })
+  const result = exportBookmarks({ query: '' }, {
+    plan: '9'.repeat(64), format: 'json', includeNotes: true, includeContent: true,
+  }, new AbortController().signal)
+  const signal = await reading.promise
+  setStoredToken('second')
+  assert.ok(signal.aborted)
+  file.resolve(new Blob(['{"note":"私人备注"}'], { type: 'application/json' }))
+  await assert.rejects(result, { name: 'AbortError' })
 })

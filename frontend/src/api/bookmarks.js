@@ -1,3 +1,4 @@
+import { requestFile } from '../download.js'
 import { authJson, privateQuery } from './http.js'
 
 export const BOOKMARK_LIMIT = 8
@@ -29,8 +30,37 @@ export function removeBookmark(item, signal) {
   })
 }
 
-export function searchBookmarks({ query, onlyNotes, documentIds, offset }, signal) {
+function filters({ query, onlyNotes, documentIds }) {
+  return { query: query.trim(), document_ids: documentIds, only_notes: onlyNotes }
+}
+
+export function searchBookmarks(request, signal) {
   return privateQuery(`${path}/search`, '加载收藏失败', {
-    query: query.trim(), document_ids: documentIds, only_notes: onlyNotes, offset, limit: BOOKMARK_LIMIT,
+    ...filters(request), offset: request.offset, limit: BOOKMARK_LIMIT,
   }, withTimeout(signal))
+}
+
+function validPlan(plan) {
+  return typeof plan === 'string' && /^[a-f0-9]{64}$/.test(plan)
+}
+
+export async function previewBookmarks(request, signal) {
+  const info = await privateQuery(`${path}/export/preview`, '核对收藏失败', filters(request), withTimeout(signal))
+  const { total, document_count: count, note_count: notes, plan_id: plan } = info
+  if (![total, count, notes].every((n) => Number.isSafeInteger(n) && n >= 0) ||
+      count > total || notes > total || (total ? !count || !validPlan(plan) : plan !== null)) {
+    throw new Error('核对收藏失败')
+  }
+  return info
+}
+
+export async function exportBookmarks(request, { plan, format, includeContent, includeNotes }, signal) {
+  if (!validPlan(plan)) throw new Error('请重新核对导出范围')
+  return requestFile(`${path}/export`, format, '导出收藏失败', {
+    method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...filters(request), format, plan_id: plan, confirmed: true,
+      include_content: includeContent === true, include_notes: includeNotes === true,
+    }),
+  })
 }

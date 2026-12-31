@@ -193,3 +193,15 @@ python scripts/benchmark_retrieval.py --keyword --sizes 32 1000 10000 50000 --re
 | 首批 20 份、总数及下一页位置 | 1,197 | 1.64 ms | 0.012 MiB |
 
 返回条数不同，体积降幅主要来自分页。较小的资料库可能因附加总数和 JSON 字段而增加少量字节。文件名筛选统计仍会扫描候选名称。归属、字面查询、读取字段限制、同一时间上传的排序和并发删除验证见 `tests/test_agent_catalog.py`。
+
+### 收藏下载
+
+`python scripts/benchmark_export.py --bookmarks 10000 --repeats 7` 生成 1 万份临时文档，每份有一条带备注的收藏。核对导出数量和字段，预热后测量 7 次重新校验与生成 JSON 的中位耗时。另用 tracemalloc 记录 Python 分配峰值。
+
+| 字段 | JSON 字节 | 中位耗时 | Python 分配峰值 |
+|---|---:|---:|---:|
+| 默认只含位置、名称、时间 | 1,857,920 | 195.09 ms | 3.02 MiB |
+| 附带原文 | 6,096,819 | 232.65 ms | 3.35 MiB |
+| 附带原文和备注 | 10,416,818 | 262.28 ms | 3.28 MiB |
+
+测量不含初次核对、传输、浏览器 Blob 内存和 SQLite 原生分配。导出时保留本次涉及的文档编号映射，内存开销随不同文档数增长。服务端生成文件后才返回，临时文件使用与会话导出相同的大小阈值和清理逻辑。抓取跨页结果、确认后修改、客户端断开、临时文件异常、账号隔离和 Chromium 窄屏触控交互分别见 `tests/test_bookmark_export.py` 与 `tests/browser/bookmark_export.py`。

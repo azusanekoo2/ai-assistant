@@ -263,7 +263,7 @@ function LibraryView({ library, onApply, backendInfo }) {
       )}
       {bookmarksOpen && (
         <Suspense fallback={null}>
-          <Bookmarks identity={library.identity} selection={selection} missing={missing} onOpen={jumpToBookmark}
+          <Bookmarks canExport={backendInfo.bookmarkExport} identity={library.identity} selection={selection} missing={missing} onOpen={jumpToBookmark}
             onChange={() => refreshBookmarks((n) => n + 1)} onClose={() => setBookmarksOpen(false)} />
         </Suspense>
       )}

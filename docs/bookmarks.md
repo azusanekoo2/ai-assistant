@@ -13,6 +13,15 @@
 
 点「选段」可以把几个收藏位置放在一起核对，再带回输入框。可与阅读器和查找结果中的原文一起提问。详见[跨文档选段提问](selected-passages.md)。
 
+### 下载收藏
+
+在「我的收藏」里先按需搜索、选择「仅看有备注」或「仅所选资料」，再点右上角的下载图标。弹窗显示匹配的总数、涉及的文件数和有备注的条数。**下载覆盖所有匹配页**。如只想导出一份资料，请先回到资料库只勾选这份，打开收藏后再选「仅所选 1 份资料」。
+
+- 「下载 TXT」适合直接阅读。「下载 JSON」可用于自己的整理程序。文件均使用 UTF-8，按最近修改时间排序。默认只含文件名、片段位置、已有 PDF 页号、收藏时间和更新时间。同名文件用本次导出内的「资料 1」「资料 2」区分，这个编号不能跨文件使用。
+- 「附上原文片段」和「附上私人备注」分别勾选。只看有备注时也要主动勾选附加备注。只导出位置时，文件中没有备注、正文、搜索词和内部 ID。下载文件名不含资料信息。生成和下载不调用模型。下载文件没有加密，分享前请核对内容。
+- 另一页面修改了范围内的收藏、资料名称或匹配集合时，旧确认失效。点「重新核对」会清空两个勾选项。网络故障需手动重试，关闭弹窗或退出账号会中断尚未发起本地保存的下载。浏览器已经保存的文件不会随退出而删除。
+- 服务端在读快照内重新校验匹配结果，按批读取原文和备注。临时文件超过 2 MiB 后使用系统临时目录，发送前释放数据库连接。请预留临时磁盘空间。浏览器接收完整文件后调用下载，超大收藏可按所选资料分批导出。这些文件用于阅读和整理，恢复数据库请用[备份流程](backup.md)。
+
 ### 同一条收藏在两个页面打开
 
 以先成功写入的版本为准。另一个页面会保留草稿，点击「核对最新收藏」可以查看新版本。选择「采用最新备注」会用已保存的文字替换草稿，也可以对照修改后再点「用我的备注更新」。网络中断时先核对服务器状态。网页不会自动重新提交，更换账号会中止旧请求。
@@ -35,6 +44,8 @@
 | `PATCH /api/bookmarks/{id}` | 传 `revision` 与 `note`。内容有变时版本递增 |
 | `DELETE /api/bookmarks/{id}?revision=…` | 移除该收藏及备注，必须提供已核对的版本 |
 | `POST /api/bookmarks/search` | 可传 `query`、`only_notes`、`document_ids`、`offset` 和 `limit`。每页 1 至 30 条，接口默认 12 条 |
+| `POST /api/bookmarks/export/preview` | 仅传搜索条件 `query`、`only_notes`、`document_ids`，均可选。返回 `total`、`document_count`、`note_count` 和 `plan_id`。无结果时计划为空 |
+| `POST /api/bookmarks/export` | 原筛选条件加 `plan_id`、`format`（txt 或 json）、`confirmed: true`。可选布尔值 `include_content`、`include_notes` 默认均为 false。仅支持完整筛选范围，两个接口均拒绝 offset 和 limit |
 | `GET /api/documents/{id}/references` | 有收藏时，另返回 `bookmark_count`、`note_count` 和 `bookmark_revision`，不返回备注内容 |
 | `DELETE /api/documents/{id}?bookmark_revision=…` | 存在收藏时要求传入刚核对的文档收藏版本。没有收藏时旧版删除方式仍然可用 |
 
@@ -52,6 +63,8 @@
 
 不限制文件时省略 `document_ids`。指定范围时只接受 1 至 10 个文档 ID，遇到失效的文件不扩大查找范围。结果包含 `bookmarks`、`offset`、`total` 和 `has_more`。普通文档片段接口另带本页的收藏标记 `bookmarks`，只含位置 `chunk_index` 和布尔值 `has_note`。
 
+导出计划只用于发现变化，不能代替身份验证。两次请求均按登录用户校验所有指定文档。每个计划绑定账号、筛选条件、匹配条目及其版本和文件名。JSON 根对象含 `version`（当前为 1）、`summary` 和 `bookmarks`。列表每项含 `document_number`、`filename`、`chunk_index`、`created_at`、`updated_at`，有 PDF 页码记录的还会有 `pdf_pages`。选中对应选项后才有 `content` 或 `note`。无备注时已选的 `note` 是空字符串。旧后端没有 `bookmark_export` 能力标记时，前端不显示下载入口。
+
 ## 复验
 
-`python -m unittest tests.test_bookmarks tests.test_semantic_rebuild -v` 覆盖归属、联合外键、并发写入、重建及删除确认。构建前端后，`python tests/browser/run.py` 在两个真实标签页里验证版本冲突、草稿、触屏、定位、请求乱序与换号。旧版数据库演练和离线容器重启见[验证手册](verification.md)。
+`python -m unittest tests.test_bookmarks tests.test_bookmark_export tests.test_semantic_rebuild -v` 覆盖归属、联合外键、并发写入、重建及删除确认。构建前端后，`python tests/browser/run.py` 在两个真实标签页里验证版本冲突、草稿、触屏、定位、请求乱序与换号。旧版数据库演练和离线容器重启见[验证手册](verification.md)。

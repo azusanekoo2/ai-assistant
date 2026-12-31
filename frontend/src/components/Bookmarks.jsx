@@ -1,8 +1,9 @@
 import { pdfSuffix } from '../pdfPages'
 import { useEffect, useRef, useState } from 'react'
-import { Bookmark, ChevronLeft, ChevronRight, Loader2, Pencil, RefreshCw, X } from 'lucide-react'
+import { Bookmark, ChevronLeft, ChevronRight, Download, Loader2, Pencil, RefreshCw, X } from 'lucide-react'
 import { BOOKMARK_LIMIT, searchBookmarks } from '../api/bookmarks'
 import BookmarkEditor from './BookmarkEditor'
+import BookmarkExport from './BookmarkExport'
 import { PickPassage, PickedBar } from './PassagePicker'
 import { Highlight, iconButton, Modal, SearchField } from './LibraryControls'
 
@@ -42,9 +43,10 @@ function Entry({ item, term, onOpen, onEdit }) {
 
 const initial = { query: '', onlyNotes: false, selected: false, offset: 0 }
 
-export default function Bookmarks({ identity, selection, missing, onClose, onChange, onOpen }) {
+export default function Bookmarks({ canExport, identity, selection, missing, onClose, onChange, onOpen }) {
   const [request, setRequest] = useState(initial)
   const [response, setResponse] = useState(null)
+  const [exporting, setExporting] = useState(null)
   const [editing, setEditing] = useState(null)
   const scroll = useRef(null)
   const { selected, onlyNotes, query, offset } = request
@@ -92,6 +94,12 @@ export default function Bookmarks({ identity, selection, missing, onClose, onCha
           <div className="flex items-center gap-2">
             <Bookmark className="h-5 w-5" />
             <h2 id="bookmark-list" className="mr-auto text-[22px] font-semibold">我的收藏</h2>
+            {canExport && (
+              <button type="button" className={iconButton} title="导出收藏" disabled={!data?.total}
+                onClick={() => setExporting({ filter: request, total: data.total, query, onlyNotes, documentIds: scope })}>
+                <Download className="h-4 w-4" />
+              </button>
+            )}
             <button type="button" className={iconButton} title="刷新收藏" disabled={loading} onClick={reload}>
               <RefreshCw className="h-4 w-4" />
             </button>
@@ -146,6 +154,10 @@ export default function Bookmarks({ identity, selection, missing, onClose, onCha
           </div>
         </footer>
       </div>
+      {canExport && exporting && exporting.filter === current?.request && exporting.documentIds === scope && (
+        <BookmarkExport request={exporting} identity={identity}
+          onClose={(refresh) => { setExporting(null); if (refresh) reload() }} />
+      )}
       {editing && (
         <BookmarkEditor identity={identity} initial={editing} docId={editing.doc_id} index={editing.chunk_index} onClose={() => setEditing(null)}
           onChange={() => { onChange(); reload() }} />

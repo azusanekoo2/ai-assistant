@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 
 from tests.fake_chat import OfflineChat
 from tests.browser.anchors import verify_anchors
+from tests.browser.bookmark_export import verify_bookmark_export
 from tests.browser.bookmarks import verify_bookmark_errors, verify_bookmarks
 from tests.browser.comparison import verify_comparison
 from tests.browser.duplicates import verify_duplicates
@@ -305,7 +306,7 @@ def main():
         def isolated(name):
             # 每组流程使用独立的登录态。显式创建 context，便于模拟多个同账号标签页。
             own = browser.new_context(
-                viewport={"width": 1280, "height": 800}, has_touch=name in ("comparison", "bookmarks", "selected-passages", "import-mobile", "library-filters", "pdf-pages"),
+                viewport={"width": 1280, "height": 800}, has_touch=name in ("comparison", "bookmarks", "selected-passages", "import-mobile", "library-filters", "pdf-pages", "bookmark-export"),
             )
             own.on("page", lambda page: page.on("pageerror", lambda err: errors.append(str(err))))
             own.set_default_timeout(7500)
@@ -364,6 +365,8 @@ def main():
                 verify_selected_passages(page, base, register, embed, capture)
             with isolated("selected-guards") as page:
                 verify_selected_guards(page, base, register, embed, capture)
+            with isolated("bookmark-export") as page:
+                verify_bookmark_export(page, base, register, embed, capture)
             with isolated("bookmark-errors") as page:
                 verify_bookmark_errors(page, base, register, embed, capture)
             with isolated("comparison") as page:

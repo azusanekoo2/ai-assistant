@@ -1,4 +1,5 @@
-import { authBlob, authFetch, authJson, identitySignal, privateQuery, publicJson } from './http.js'
+import { requestFile } from '../download.js'
+import { authFetch, authJson, identitySignal, privateQuery, publicJson } from './http.js'
 
 export const checkBackendHealth = () => publicJson('/api/health', '后端响应异常', { cache: 'no-store' })
 
@@ -78,12 +79,9 @@ export const fetchSessionDetails = (id, signal) =>
   authJson(sessionPath(id), '获取对话详情失败', { signal, cache: 'no-store' })
 
 export async function exportSession(id, revision, format, includeSources, signal) {
-  const mime = format === 'txt' ? 'text/plain' : format === 'json' ? 'application/json' : null
-  if (!mime || !Number.isSafeInteger(revision) || revision < 1) throw new Error('请刷新对话信息')
+  if (!['txt', 'json'].includes(format) || !Number.isSafeInteger(revision) || revision < 1) throw new Error('请刷新对话信息')
   const params = new URLSearchParams({ format, revision, include_sources: includeSources === true })
-  const file = await authBlob(`${sessionPath(id)}/export?${params}`, '导出对话失败', { signal, cache: 'no-store' })
-  if (!file.size || file.type.split(';')[0] !== mime) throw new Error('导出内容无效')
-  return file
+  return requestFile(`${sessionPath(id)}/export?${params}`, format, '导出对话失败', { signal })
 }
 
 export const editSession = (id, changes, signal) =>
