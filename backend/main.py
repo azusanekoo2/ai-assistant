@@ -149,6 +149,7 @@ def health_check():
         "passage_search": True,
         "passage_focus": True,
         "bookmarks": True,
+        "bookmark_export": True,
         "document_groups": True,
         "document_comparison": True,
         "session_management": True,

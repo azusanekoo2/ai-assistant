@@ -1,17 +1,12 @@
 """仅导出本人已保存的对话。按行写入临时文件，数据库读事务在网络发送前结束。"""
 
 import json
-from tempfile import SpooledTemporaryFile
 from urllib.parse import urlsplit
 
-from starlette.responses import StreamingResponse
-
 import pdf_origin
+import private_download
 from session_store import export_snapshot
 
-SPOOL_LIMIT = 2 * 1024 * 1024
-CHUNK_SIZE = 64 * 1024
-MEDIA = {"txt": "text/plain", "json": "application/json"}
 FINISH = {"stopped": "已停止", "failed": "生成失败"}
 
 
@@ -130,46 +125,13 @@ def _json(meta, messages, include_sources):
     yield "\n]}\n"
 
 
-class ExportResponse(StreamingResponse):
-    """发送失败或客户端断开时也关闭临时文件。"""
-
-    def __init__(self, file, fmt):
-        self._file = file
-        size = file.tell()
-        file.seek(0)
-        super().__init__(
-            iter(lambda: file.read(CHUNK_SIZE), b""),
-            media_type=MEDIA[fmt],
-            headers={
-                "Content-Disposition": f'attachment; filename="conversation.{fmt}"',
-                "Content-Length": str(size),
-                "Cache-Control": "no-store",
-                "Content-Security-Policy": "default-src 'none'; sandbox",
-            },
-        )
-
-    async def __call__(self, scope, receive, send):
-        with self._file:
-            await super().__call__(scope, receive, send)
-
-
 def prepare(user_id, session_id, *, revision, fmt, include_sources=False, db_path=None):
     """在工作线程内准备完整快照，导出失败时不发送半份 JSON。"""
-    if fmt not in MEDIA:
-        raise ValueError("未知导出格式")
-    file = SpooledTemporaryFile(max_size=SPOOL_LIMIT, mode="w+b")
-    try:
-        with export_snapshot(user_id, session_id, revision, include_sources=include_sources, db_path=db_path) as snapshot:
-            if snapshot is None:
-                file.close()
-                return None
-            details, rows = snapshot
-            meta = {k: details[k] for k in ("title", "created_at", "updated_at", "message_count")}
-            messages = (_message(row, include_sources) for row in rows)
-            parts = _txt(meta, messages) if fmt == "txt" else _json(meta, messages, include_sources)
-            for part in parts:
-                file.write(part.encode("utf-8", errors="replace"))
-        return ExportResponse(file, fmt)
-    except BaseException:
-        file.close()
-        raise
+    with export_snapshot(user_id, session_id, revision, include_sources=include_sources, db_path=db_path) as snapshot:
+        if snapshot is None:
+            return None
+        details, rows = snapshot
+        meta = {k: details[k] for k in ("title", "created_at", "updated_at", "message_count")}
+        messages = (_message(row, include_sources) for row in rows)
+        parts = _txt(meta, messages) if fmt == "txt" else _json(meta, messages, include_sources)
+        return private_download.prepare("conversation", fmt, parts)

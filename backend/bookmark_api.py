@@ -1,9 +1,12 @@
 """个人收藏接口。只有明确打开收藏或编辑器时返回备注正文。"""
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 import auth
+import bookmark_export
 import bookmark_store
 from document_focus import DocumentIds
 
@@ -23,13 +26,24 @@ class Edit(BaseModel):
     revision: int = Field(strict=True, ge=1)
 
 
-class Search(BaseModel):
+class Filters(BaseModel):
     model_config = ConfigDict(extra="forbid")
     query: str = Field(default="", max_length=120)
     document_ids: DocumentIds | None = None
     only_notes: StrictBool = False
+
+
+class Search(Filters):
     offset: int = Field(default=0, strict=True, ge=0, le=10_000_000)
     limit: int = Field(default=12, strict=True, ge=1, le=30)
+
+
+class Export(Filters):
+    plan_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    format: Literal["txt", "json"]
+    include_content: StrictBool = False
+    include_notes: StrictBool = False
+    confirmed: StrictBool
 
 
 def _run(operation, *args, **kwargs):
@@ -55,6 +69,21 @@ def locate(
 @router.post("/api/bookmarks/search", summary="在本人收藏的文件名、原文和备注中搜索")
 def search(req: Search, current_user: dict = Depends(auth.get_current_user)):
     return _run(bookmark_store.search, current_user["id"], **req.model_dump())
+
+
+@router.post("/api/bookmarks/export/preview", summary="核对本人收藏导出的匹配数量与版本")
+def preview_export(req: Filters, current_user: dict = Depends(auth.get_current_user)):
+    return _run(bookmark_export.preview, current_user["id"], **req.model_dump())
+
+
+@router.post("/api/bookmarks/export", summary="下载已核对的本人收藏")
+def export_bookmarks(req: Export, current_user: dict = Depends(auth.get_current_user)):
+    if not req.confirmed:
+        raise HTTPException(status_code=400, detail="请先确认导出范围")
+    try:
+        return _run(bookmark_export.prepare, current_user["id"], **req.model_dump(exclude={"confirmed"}))
+    except OSError:
+        raise HTTPException(status_code=503, detail="暂时无法生成导出文件，请稍后重试") from None
 
 
 @router.post("/api/bookmarks", summary="收藏原文片段，可选私人备注")

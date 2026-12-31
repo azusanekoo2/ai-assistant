@@ -72,6 +72,7 @@ def snapshot(path, records):
 
 
 async def exercise(folder, commit):
+    import bookmark_export
     import bookmark_store
     import db
     import document_store
@@ -133,9 +134,16 @@ async def exercise(folder, commit):
     for i, row in enumerate(records):
         notes = bookmark_store.search(row["user"], db_path=path)
         assert [n["note"] for n in notes["bookmarks"]] == [f"旧资料备注 {i}"]
+        info = bookmark_export.preview(row["user"], db_path=path)
+        assert info["total"] == info["note_count"] == info["document_count"] == 1
+        result = bookmark_export.prepare(row["user"], format="json", plan_id=info["plan_id"],
+                                         include_notes=True, db_path=path)
+        with result._file as f:
+            item, = json.load(f)["bookmarks"]
+        assert item["note"] == f"旧资料备注 {i}" and "content" not in item and "doc_id" not in item
     assert before == snapshot(path, records)
     assert before == snapshot(original, records) == snapshot(saved, records)
-    print(f"PASS {commit[:7]}: 2 owners, backup + restore, old columns and vectors identical, references, private notes, "
+    print(f"PASS {commit[:7]}: 2 owners, backup + restore, old columns and vectors identical, references, private notes and export, "
           f"ownership and {'lease + reuse' if commit == DEDUP else 'duplicates + keyword fallback'}, 0 embeddings")
 
 

@@ -52,3 +52,23 @@ def verify_pdf(api, user, *, other=None, pdf_id=None):
     api(path, token=user, method="DELETE")
     api(path + "/pdf-pages/1", token=user, expected=404)
     print("PASS retained PDF page numbers and catalog filters after restart, removed with document")
+
+
+def verify_bookmark_export(api, user, doc_id, other=None):
+    assert api("/api/health")["bookmark_export"]
+    route = "/api/bookmarks/export"
+    filters = {"only_notes": True, "document_ids": [doc_id], "query": "核对的备注"}
+    info = api(route + "/preview", filters, token=user)
+    assert info["total"] == info["note_count"] == info["document_count"] == 1
+    body = dict(filters, format="json", plan_id=info["plan_id"], confirmed=True)
+    if other:
+        api(route + "/preview", filters, token=other, expected=404)
+        api(route, body, token=other, expected=404)
+        api(route, dict(body, only_notes=False), token=user, expected=409)
+    location, = api(route, body, token=user)["bookmarks"]
+    assert "note" not in location and "content" not in location and "doc_id" not in location
+    assert location["filename"] == "sample.md" and location["document_number"] == location["chunk_index"] == 1
+    note, = api(route, dict(body, include_notes=True), token=user)["bookmarks"]
+    assert note == dict(location, note="登录后核对的备注")
+    print("PASS filtered bookmarks, private opt-in note and owner-only JSON download")
+    return info["plan_id"]

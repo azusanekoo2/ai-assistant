@@ -15,6 +15,7 @@ from starlette.requests import ClientDisconnect
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 import auth
 import db
+import private_download
 import session_export
 import session_store
 
@@ -183,7 +184,7 @@ class ExportTests(unittest.TestCase):
 
     def test_large_export_closes_after_disconnect_and_frees_database_before_send(self):
         self.add("assistant", "很长" * 30000)
-        with patch.object(session_export, "SPOOL_LIMIT", 256):
+        with patch.object(private_download, "SPOOL_LIMIT", 256):
             response = session_export.prepare(self.owner, self.sid, revision=None, fmt="json")
         self.add("user", "生成后新增")
         with db.get_conn() as conn:
@@ -199,7 +200,7 @@ class ExportTests(unittest.TestCase):
         with self.assertRaises(ClientDisconnect):
             asyncio.run(response({"type": "http", "asgi": {"spec_version": "2.4"}}, None, send))
         self.assertTrue(response._file.closed)
-        self.assertEqual(len(frames[1]["body"]), session_export.CHUNK_SIZE)
+        self.assertEqual(len(frames[1]["body"]), private_download.CHUNK_SIZE)
         self.assertTrue(frames[1]["more_body"])
         self.assertEqual(self.request(format="json").json()["messages"][-1]["content"], "生成后新增")
 

@@ -15,7 +15,7 @@ if os.environ.get("LOCAL_SMOKE_TEST") != "1" or os.environ.get("DB_PATH") != "/a
     raise SystemExit("仅供本地 smoke 容器使用")
 
 from offline_provider import OfflineProvider
-from library_checks import verify_alias, verify_pdf
+from library_checks import verify_alias, verify_bookmark_export, verify_pdf
 
 BASE = "http://127.0.0.1:8000"
 STATE = Path("/app/data/smoke-state.json")
@@ -288,6 +288,7 @@ def verify():
         assert api("/api/health")["passage_focus"]
         state["picked"] = check_picked(user, other, doc["id"], upgraded)
         state["pdf"] = verify_pdf(api, user, other=other)
+        state["checked"] = verify_bookmark_export(api, user, doc["id"], other)
         assert OfflineProvider.calls == 8 and OfflineProvider.chats == 5
         STATE.write_text(json.dumps({**state, "id": doc["id"], "upgraded": upgraded, "session": session}))
         print("PASS image, static assets, MCP, JWT, real SDK embeddings, async upgrade, revision rebuild, UTF-16 reuse, scoped SSE, truncation, overview, ownership, search, exact passages, import review")
@@ -299,9 +300,11 @@ def verify():
         session = state.pop("session")
         picked = state.pop("picked")
         pdf_id = state.pop("pdf")
+        checked = state.pop("checked")
         user = api("/api/auth/login", state)["token"]
         verify_alias(api, user, doc_id)
         verify_pdf(api, user, pdf_id=pdf_id)
+        assert verify_bookmark_export(api, user, doc_id) == checked
         docs = api("/api/documents", token=user)["documents"]
         assert {d["id"] for d in docs} == {doc_id, upgraded}
         assert all(d["index_mode"] == "hybrid" for d in docs)

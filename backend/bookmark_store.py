@@ -109,27 +109,36 @@ _SELECT = """SELECT b.id, b.doc_id, d.filename, c.chunk_index, c.content, b.note
                     b.created_at, b.updated_at """
 
 
-def search(user_id, *, query="", document_ids=None, only_notes=False, offset=0, limit=12, db_path=None):
+RECENT = " ORDER BY b.updated_at DESC, b.id DESC"
+
+
+def matching(conn, user_id, *, query="", document_ids=None, only_notes=False):
+    """收藏列表与导出共用同一套归属、选定范围和字面匹配规则。"""
     ids = list(dict.fromkeys(document_ids)) if document_ids is not None else None
     condition = scope_clause(ids)
     params = (user_id, *(ids or []))
+    if ids is not None:
+        count = conn.execute("SELECT COUNT(*) FROM documents d WHERE d.user_id = ?" + condition, params).fetchone()[0]
+        if not ids or count != len(ids):
+            raise BookmarkMissing
+    where = _JOIN + condition
+    if only_notes:
+        where += " AND b.note <> ''"
+    term = query.strip()
+    if term:
+        where += """ AND (instr(lower(b.note), lower(?)) > 0 OR instr(lower(d.filename), lower(?)) > 0
+                    OR instr(lower(c.content), lower(?)) > 0)"""
+        params += (term, term, term)
+    return where, params
+
+
+def search(user_id, *, query="", document_ids=None, only_notes=False, offset=0, limit=12, db_path=None):
     with get_conn(db_path) as conn:
         conn.execute("BEGIN")
-        if ids is not None:
-            count = conn.execute("SELECT COUNT(*) FROM documents d WHERE d.user_id = ?" + condition, params).fetchone()[0]
-            if not ids or count != len(ids):
-                raise BookmarkMissing
-        where = _JOIN + condition
-        if only_notes:
-            where += " AND b.note <> ''"
-        term = query.strip()
-        if term:
-            where += """ AND (instr(lower(b.note), lower(?)) > 0 OR instr(lower(d.filename), lower(?)) > 0
-                        OR instr(lower(c.content), lower(?)) > 0)"""
-            params += (term, term, term)
+        where, params = matching(conn, user_id, query=query, document_ids=document_ids, only_notes=only_notes)
         total = conn.execute("SELECT COUNT(*) " + where, params).fetchone()[0]
         rows = conn.execute(
-            _SELECT + where + " ORDER BY b.updated_at DESC, b.id DESC LIMIT ? OFFSET ?", (*params, limit, offset),
+            _SELECT + where + RECENT + " LIMIT ? OFFSET ?", (*params, limit, offset),
         )
         items = [dict(row) for row in rows]
         pdf_origin.annotate(conn, user_id, items)
