@@ -27,7 +27,7 @@ def verify_library(tab, embed, capture):
     dialog = tab.get_by_role("dialog")
     expect(dialog.get_by_role("heading", name="资料库")).to_be_visible()
     search = dialog.get_by_label("搜索文件名或正文", exact=True)
-    with tab.expect_request("**/api/documents/search") as lookup:
+    with tab.expect_request("**/api/documents/page") as lookup:
         search.fill("AX-725")
     assert lookup.value.method == "POST" and lookup.value.post_data_json["query"] == "AX-725"
     expect(dialog.get_by_title(title, exact=True).filter(has_text="AX-725")).to_be_visible()

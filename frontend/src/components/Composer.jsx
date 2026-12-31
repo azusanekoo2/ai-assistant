@@ -5,7 +5,7 @@ import { ArrowUp, BookOpen, ChevronRight, Square, X } from 'lucide-react'
 export default function Composer({
   editor, input, setInput, mode, setMode, streaming, locked, onSend, onStop, library,
 }) {
-  const { scope, missing, focus, focusLimit } = library
+  const { scope, missing, focus, focusLimit, verification } = library
   const coverage = coverageText(scope, focusLimit)
   useLayoutEffect(() => {
     const el = editor.current
@@ -26,12 +26,13 @@ export default function Composer({
           <div className="mb-1.5 flex min-w-0 items-center justify-between rounded-2xl bg-[#242424] px-2 text-xs">
             <button
               type="button" title={focus?.mode === 'passages' ? '核对当前选段' : scope.map((d) => d.filename).join('、')}
-              onClick={focus?.mode === 'passages' && focusLimit ? library.reviewPassages : () => library.open()}
+              onClick={verification.error ? verification.reload :
+                focus?.mode === 'passages' && focusLimit ? library.reviewPassages : () => library.open()}
               className={`flex min-w-0 items-center gap-1.5 px-1.5 py-2 text-left ${missing ? 'text-amber-300' : 'text-[#DCDCDC]'}`}
             >
               <BookOpen className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate">
-                {scopeLabel(scope)}
+                {verification.pending ? '正在核对所选资料…' : verification.error ? '核对失败，点此重试' : scopeLabel(scope)}
               </span>
               <ChevronRight className="h-3.5 w-3.5 shrink-0" />
             </button>

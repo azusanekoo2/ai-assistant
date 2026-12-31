@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { afterImport, afterRemoval } from './libraryCatalog'
+import useSelectedDocuments from './useSelectedDocuments'
 import { deleteDocument, fetchLibrary, renameDocument } from './api/documents'
 import { currentScope, focusScope } from './documentScope'
 import { passageRequest, positionsFromScope, validPassageScope } from './passageSelection'
@@ -8,22 +10,25 @@ function lastScope(messages) {
   return messages.findLast((msg) => msg.role === 'user')?.document_scope || []
 }
 
-export default function useDocuments({ documents: initialDocuments, pendingUploads, messages, identity }, backendInfo) {
+export default function useDocuments({ catalog: initialCatalog, pendingUploads, messages, identity }, backendInfo) {
   const [preferKeyword, setPreferKeyword] = useState(false)
   const keywordOnly = preferKeyword || Boolean(backendInfo.keywordImport && !backendInfo.embeddingConfigured)
-  const [documents, setDocuments] = useState(initialDocuments)
+  const [catalog, setCatalog] = useState(initialCatalog)
+  const { documents, total } = catalog
   const [jobs, setJobs] = useState([])
   const [error, setError] = useState('')
   const [refreshing, setRefreshing] = useState(false)
   const [panel, setPanel] = useState(null)
   const [removing, setRemoving] = useState(null)
   const [selected, setScope] = useState(() => lastScope(messages))
-  const scope = currentScope(selected, documents)
+  const verification = useSelectedDocuments(selected.map((d) => d.id), catalog)
+  const scope = currentScope(selected, verification.available)
   const picking = scope.some((d) => d.focus?.mode === 'passages')
   const focus = picking ? passageRequest(positionsFromScope(scope)).document_focus : scope[0]?.focus
   const focusLimit = picking && !backendInfo.passageFocus ? 0 : backendInfo.focusLimit
   const setFocus = (value) => setScope(focusScope(scope, value))
-  const missing = scope.some((d) => d.missing) || Boolean(focus && !focusLimit) ||
+  const missing = verification.pending || verification.error || scope.some((d) => d.missing) ||
+    Boolean(focus && !focusLimit) ||
     (picking && (!validPassageScope(scope, focusLimit) || scope.length > backendInfo.maxSelected))
   const revision = useRef(0)
   const deleted = useRef(new Set())
@@ -32,7 +37,7 @@ export default function useDocuments({ documents: initialDocuments, pendingUploa
   const [queue] = useState(() => createUploadQueue(setJobs, (doc) => {
     if (deleted.current.has(doc.id)) return
     revision.current++
-    setDocuments((prev) => [doc, ...prev.filter((d) => d.id !== doc.id)])
+    setCatalog((prev) => afterImport(prev, doc))
   }))
 
   useEffect(() => {
@@ -49,7 +54,8 @@ export default function useDocuments({ documents: initialDocuments, pendingUploa
     }
   }, [queue, identity, pendingUploads])
 
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
+    if (identity.aborted) return
     refreshController.current?.abort()
     const controller = new AbortController()
     refreshController.current = controller
@@ -59,20 +65,28 @@ export default function useDocuments({ documents: initialDocuments, pendingUploa
     try {
       const next = await fetchLibrary(controller.signal)
       if (!controller.signal.aborted && !identity.aborted && revision.current === start) {
-        setDocuments(next.documents)
+        setCatalog(next.catalog)
         queue.restore(next.pendingUploads)
       }
     } catch (err) {
-      if (err.name !== 'AbortError') setError('刷新失败，请检查网络')
+      if (!controller.signal.aborted && !identity.aborted) setError('刷新失败，请检查网络')
     } finally {
       if (!controller.signal.aborted) setRefreshing(false)
     }
-  }
+  }, [identity, queue])
+
+  useEffect(() => {
+    if (!catalog.stale) return
+    // 批量上传合并相邻的刷新请求。失败时保留现有列表，允许手动重试。
+    const timer = setTimeout(refresh, 100)
+    return () => clearTimeout(timer)
+  }, [catalog, refresh])
 
   const rename = async (docId, filename) => {
     const renamed = await renameDocument(docId, filename)
     revision.current++
-    setDocuments((prev) => prev.map((doc) => doc.id === renamed.id ? { ...doc, ...renamed } : doc))
+    setCatalog((prev) => ({ ...prev, documents: prev.documents.map((doc) =>
+      doc.id === renamed.id ? { ...doc, ...renamed } : doc) }))
     queue.removed(docId)
   }
 
@@ -91,7 +105,7 @@ export default function useDocuments({ documents: initialDocuments, pendingUploa
     revision.current++
     deleted.current.add(docId)
     queue.removed(docId, true)
-    setDocuments((prev) => prev.filter((d) => d.id !== docId))
+    setCatalog((prev) => afterRemoval(prev, docId))
     setRemoving(null)
     if (panel) setPanel({})
     return true
@@ -107,7 +121,7 @@ export default function useDocuments({ documents: initialDocuments, pendingUploa
   }
 
   return {
-    documents, jobs, queue, remove, refresh, refreshing, error, rename, identity,
+    catalog, documents, total, verification, jobs, queue, remove, refresh, refreshing, error, rename, identity,
     keywordOnly, setPreferKeyword,
     reviewPassages: () => { setPanel({ reviewPassages: true }); refresh() },
     panel, open, close: () => setPanel(null), removing, confirmRemoval,

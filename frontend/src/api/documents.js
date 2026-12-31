@@ -3,9 +3,28 @@ import { matchesPreview, passageRequest } from '../passageSelection.js'
 
 const PREFLIGHT_BYTES = 256 * 1024
 
+export const LIBRARY_PAGE_SIZE = 40
+
 export async function fetchLibrary(signal) {
-  const data = await authJson('/api/documents', '获取知识库列表失败', { signal, cache: 'no-store' })
-  return { documents: data.documents || [], pendingUploads: data.pending_uploads || [] }
+  const data = await authJson(`/api/documents?limit=${LIBRARY_PAGE_SIZE}`, '获取知识库列表失败', { signal, cache: 'no-store' })
+  const documents = data.documents || []
+  // 旧服务器忽略 limit 并返回全部资料。此时保留原搜索接口和范围校验。
+  const paged = Number.isSafeInteger(data.total) && data.total >= documents.length && 'next_cursor' in data
+  return {
+    catalog: { documents, paged, total: paged ? data.total : documents.length, cursor: data.next_cursor ?? null },
+    pendingUploads: data.pending_uploads || [],
+  }
+}
+
+export function fetchDocumentPage({ term, filters, cursor }, signal) {
+  return privateQuery('/api/documents/page', '读取资料列表失败', {
+    query: term, ...filters, cursor, limit: LIBRARY_PAGE_SIZE,
+  }, signal)
+}
+
+export function resolveDocuments(ids, signal) {
+  return privateQuery('/api/documents/resolve', '核对所选资料失败', { document_ids: ids },
+    AbortSignal.any([signal, AbortSignal.timeout(12_000)]))
 }
 
 // 与服务端使用相同的文件种类。旧服务用 text 解析过的 UTF-16/32 可能含乱码。
@@ -149,8 +168,9 @@ export function renameDocument(id, filename) {
   })
 }
 
-export function fetchDuplicateGroups(signal) {
-  return authJson('/api/documents/duplicates', '检查重复资料失败', { signal, cache: 'no-store' })
+export function fetchDuplicateGroups(signal, details = false) {
+  const url = '/api/documents/duplicates' + (details ? '?details=true' : '')
+  return authJson(url, '检查重复资料失败', { signal, cache: 'no-store' })
 }
 
 export function fetchReferences(id, signal, offset = 0, limit = 5) {

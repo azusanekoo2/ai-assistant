@@ -79,7 +79,7 @@ function BookmarkButton({ index, saved, onClick }) {
 }
 
 export default function DocumentReader({
-  id, anchor, term, library, onApply, backendInfo, detail, readOnly = false, bookmarkVersion,
+  id, anchor, term, library, onApply, backendInfo, detail, readOnly = false, bookmarkVersion, onBookmarkChanged,
 }) {
   const [related, setRelated] = useState(false)
   const [editing, setEditing] = useState(null)
@@ -117,7 +117,7 @@ export default function DocumentReader({
       clearTimeout(timer)
     }
     // 同名模型切换版本后，索引模式和模型名都可能不变。以本次文档快照为准。
-  }, [id, clean, page, retry, local, bookmarkVersion])
+  }, [id, clean, page, retry, local, library.documents, bookmarkVersion])
 
   useEffect(() => {
     if (!scroll.current?.clientHeight || busy) return
@@ -135,6 +135,7 @@ export default function DocumentReader({
   }, [result?.chunks, busy, focus, detail])
 
   const updateBookmark = (marker, missing) => {
+    onBookmarkChanged?.()
     if (missing) {
       setRetry((n) => n + 1)
       library.refresh()

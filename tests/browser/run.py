@@ -44,6 +44,9 @@ from tests.browser.sessions import verify_sessions
 from tests.browser.session_pages import verify_session_pages
 from tests.browser.streaming import verify_streaming
 from tests.browser.library import verify_library, verify_keyword, verify_semantic
+from tests.browser.library_pages import (
+    verify_library_edits, verify_library_filters, verify_library_pages, verify_library_scope_guards,
+)
 
 
 class OfflineEmbeddings:
@@ -301,7 +304,7 @@ def main():
         def isolated(name):
             # 每组流程使用独立的登录态。显式创建 context，便于模拟多个同账号标签页。
             own = browser.new_context(
-                viewport={"width": 1280, "height": 800}, has_touch=name in ("comparison", "bookmarks", "selected-passages", "import-mobile"),
+                viewport={"width": 1280, "height": 800}, has_touch=name in ("comparison", "bookmarks", "selected-passages", "import-mobile", "library-filters"),
             )
             own.on("page", lambda page: page.on("pageerror", lambda err: errors.append(str(err))))
             own.set_default_timeout(7500)
@@ -322,6 +325,14 @@ def main():
             verify_recovery(tab, other, embed, capture)
             verify_keyword(tab, embed, capture)
             verify_semantic(tab, embed, capture)
+            with isolated("library-pages") as page:
+                verify_library_pages(page, base, register, embed, capture)
+            with isolated("library-filters") as page:
+                verify_library_filters(page, base, register, embed, capture)
+            with isolated("library-guards") as page:
+                verify_library_scope_guards(page, base, register, embed, capture)
+            with isolated("library-edits") as page:
+                verify_library_edits(page, base, register, embed, capture)
             with isolated("encoding") as page:
                 verify_text_encodings(page, base, register, embed, capture)
             with isolated("import-review") as page:

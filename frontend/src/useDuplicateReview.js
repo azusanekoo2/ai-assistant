@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { fetchDuplicateGroups } from './api/documents.js'
 
-// 结果只包含本账号文档 ID。任何时候都使用最新的文档名和索引类型，忽略已经消失的记录。
+// 仅用当前账号本次快照中的文档元信息填充组内 ID，忽略已经消失的记录。
 export function groupRows(groups, documents) {
   const byId = new Map(documents.map((doc) => [doc.id, doc]))
   const results = []
@@ -19,11 +19,12 @@ export function groupRows(groups, documents) {
   return { results, total, outdated }
 }
 
-export default function useDuplicateReview(active, documents) {
+export default function useDuplicateReview(active, documents, details = false) {
   const [data, setData] = useState(null)
   const [retry, setRetry] = useState(0)
-  // 重命名和语义升级不改变任何片段。只在进入、重试或文档增删后重查。
-  const members = useMemo(() => documents.map((d) => d.id).sort().join(','), [documents])
+  // 资料库超出一页时由服务端补齐重复成员。已加载全部资料时可在本地直接更新名称。
+  const members = useMemo(() => details ? documents : documents.map((d) => d.id).sort().join(','),
+    [documents, details])
   useEffect(() => {
     if (!active) {
       setData(null)
@@ -32,7 +33,7 @@ export default function useDuplicateReview(active, documents) {
     const controller = new AbortController()
     const timer = setTimeout(async () => {
       try {
-        const response = await fetchDuplicateGroups(controller.signal)
+        const response = await fetchDuplicateGroups(controller.signal, details)
         if (!controller.signal.aborted) setData({ ...response, members, retry })
       } catch (err) {
         if (!controller.signal.aborted) setData({ error: err, members, retry })
@@ -42,9 +43,9 @@ export default function useDuplicateReview(active, documents) {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [members, active, retry])
+  }, [members, active, retry, details])
   const current = data?.members === members && data?.retry === retry ? data : null
-  const rows = useMemo(() => current?.groups ? groupRows(current.groups, documents)
+  const rows = useMemo(() => current?.groups ? groupRows(current.groups, current.documents || documents)
     : { results: [], total: 0 }, [current, documents])
   return {
     ...rows, busy: active && !current, error: current?.error, skipped: current?.skipped,
