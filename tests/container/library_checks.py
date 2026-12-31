@@ -3,6 +3,7 @@
 import hashlib
 
 from pdf_fixture import pdf
+from word_fixture import docx, paragraph, table
 
 
 def verify_alias(api, user, doc_id, other=None):
@@ -72,3 +73,25 @@ def verify_bookmark_export(api, user, doc_id, other=None):
     assert note == dict(location, note="登录后核对的备注")
     print("PASS filtered bookmarks, private opt-in note and owner-only JSON download")
     return info["plan_id"]
+
+
+def verify_word(api, user, other):
+    assert api("/api/health")["docx_import"]
+    raw = docx(paragraph("Assembly") + table([["Item", "Batch"], ["Cable", "Q138"]]),
+               extra={"word/comments.xml": b"omitted"})
+    base = "/api/documents"
+    info = api(base + "/import/inspect", raw, upload=True, filename="test.docx", token=user)
+    text = "Assembly\n\nItem | Batch\n\nCable | Q138"
+    assert info["format"] == "DOCX" and info["samples"][0]["content"] == text
+    saved = api(base + "/keyword", raw, upload=True, filename="test.docx", token=user)
+    hits = api(base + "/page", {"file_type": "docx", "query": "q138"}, token=user)["documents"]
+    assert len(hits) == 1 and hits[0]["id"] == saved["id"]
+    path = base + "/keyword/preflight"
+    probe = {"kind": "docx", "sha256": hashlib.sha256(raw).hexdigest(), "size": len(raw)}
+    assert api(path, probe, token=other)["status"] == "missing"
+    assert api(path, probe, token=user)["document"]["id"] == saved["id"]
+    again = api(base + "/keyword", text.encode(), upload=True, token=user)
+    assert again["reused"] and again["id"] == saved["id"]
+    api(base + "/" + saved["id"], method="DELETE", token=user)
+    assert api(path, probe, token=user)["status"] == "missing"
+    print("PASS DOCX inspection, table text, filtering, private preflight and reuse across file formats")

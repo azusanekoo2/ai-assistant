@@ -113,7 +113,7 @@ async def retrieve_passages(req: PassageQuery, current_user: dict = Depends(auth
 
 
 class FileDigest(BaseModel):
-    kind: Literal["text", "pdf", "utf16", "utf32"]
+    kind: Literal["text", "pdf", "utf16", "utf32", "docx"]
     size: int = Field(ge=1, le=rag.MAX_FILE_SIZE)
     sha256: str = Field(pattern="^[a-f0-9]{64}$")
 

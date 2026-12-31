@@ -1,7 +1,7 @@
 """RAG 核心引擎（阶段 3：文档解析 → 智能切块 → Gemini 向量化 → 混合检索 RRF）。
 
 不套重型黑盒框架，用清晰直白的 Python + NumPy 完整呈现 RAG 的每一个底层步骤：
-1. extract_text：提取 .txt / .md / .pdf 纯文本
+1. extract_text：提取 .txt / .md / .pdf / .docx 纯文本
 2. split_text：按段落与句子切分并保留上下文重叠（Overlap）
 3. embed_texts：调用 OpenAI 兼容 Embedding API（默认 Gemini）分批生成向量
 4. hybrid_search：向量余弦相似度 + 关键词匹配 + RRF 倒数排名融合
@@ -29,9 +29,10 @@ import semantic_index
 from retrieval import RRF_K, rank_chunks_hybrid, tokenize as _tokenize_for_keyword
 import upload_index
 import text_decoding
+import word_text
 from vector_data import InvalidEmbedding, StagedVectors, checked_vector
 
-ALLOWED_EXTENSIONS = {".txt", ".md", ".pdf"}
+ALLOWED_EXTENSIONS = {".txt", ".md", ".pdf", ".docx"}
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 单文件上限 10 MiB
 MAX_PDF_CHARS = MAX_FILE_SIZE  # 防止压缩后的 PDF 产生远超同等纯文本的索引任务
 EMBED_BATCH_SIZE = 32  # 单次向量化请求最大条数，防止长文档超限
@@ -94,7 +95,7 @@ def _pdf_pages(raw_bytes):
 
 
 def extract_text(filename: str, raw_bytes: bytes) -> str:
-    """从上传的文件字节中提取纯文本，支持 .txt / .md / .pdf。"""
+    """从上传的文件字节中提取纯文本，支持 .txt / .md / .pdf / .docx。"""
     return extract_with_format(filename, raw_bytes)[0]
 
 
@@ -108,7 +109,9 @@ def _extract(filename, raw_bytes):
     pages, page_count = None, 0
     ext = Path(filename).suffix.lower()
     if ext not in ALLOWED_EXTENSIONS:
-        raise DocumentError("暂不支持此格式，仅支持 .txt、.md、.pdf 文件")
+        if ext in (".doc", ".docm"):
+            raise DocumentError("请先用 Word 另存为普通 .docx 文件")
+        raise DocumentError("暂不支持此格式，仅支持 .txt、.md、.pdf、.docx 文件")
 
     if not raw_bytes:
         raise DocumentError("上传的文件为空")
@@ -121,6 +124,11 @@ def _extract(filename, raw_bytes):
             text, encoding = text_decoding.decode(raw_bytes)
         except UnicodeDecodeError:
             raise DocumentError("UTF-16 或 UTF-32 文件不完整或编码有误，请检查后重新导出") from None
+    elif ext == ".docx":
+        try:
+            text, encoding = word_text.extract(raw_bytes), "DOCX"
+        except word_text.WordError as exc:
+            raise DocumentError(str(exc)) from None
     else:
         page_count, pages = _pdf_pages(raw_bytes)
         text = "\n\n".join(content for _, content in pages)
@@ -196,7 +204,8 @@ def index_for_file(user_id, filename, raw_bytes, chunks, keyword_only, *, origin
     """只计算去重和配置标识，不在此处认领任务或请求模型。"""
     _, endpoint, model = get_embedding_config()
     # 修正宽字符文件的解码后使用单独的原文件预检键，不会命中旧版误读的数据。
-    kind = "pdf" if Path(filename).suffix.lower() == ".pdf" else text_decoding.detect(raw_bytes)[0]
+    ext = Path(filename).suffix.lower()
+    kind = ext[1:] if ext in {".pdf", ".docx"} else text_decoding.detect(raw_bytes)[0]
     parts = (user_id, endpoint, model, kind, len(raw_bytes), hashlib.sha256(raw_bytes).hexdigest())
     file_key = upload_index.source_key(*parts, keyword_only=True)
     key = file_key if keyword_only else upload_index.source_key(*parts)

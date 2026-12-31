@@ -38,7 +38,7 @@ class Page(BaseModel):
     cursor: Cursor | None = None
     query: str = Field(default="", max_length=120)
     search_in: Literal["all", "filename", "content"] = "all"
-    file_type: Literal["md", "txt", "pdf"] | None = None
+    file_type: Literal["md", "txt", "pdf", "docx"] | None = None
     index_mode: Literal["keyword", "hybrid"] | None = None
     saved: Literal["bookmarks", "notes"] | None = None
 

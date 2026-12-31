@@ -146,7 +146,7 @@ class LibraryListingTests(SemanticCase):
     def test_invalid_inputs_and_no_auth_never_broaden_or_change_the_range(self):
         for fields in ({"user_id": self.b}, {"limit": 101}, {"limit": True}, {"cursor": {}},
                        {"cursor": {"id": "", "created_at": "now"}}, {"query": "a" * 121},
-                       {"index_mode": "all"}, {"saved": "no"}, {"search_in": "notes"}, {"file_type": "docx"}):
+                       {"index_mode": "all"}, {"saved": "no"}, {"search_in": "notes"}, {"file_type": "docm"}):
             self.fetch(status=422, **fields)
         for ids in ([], ["a"] * 11, [""]):
             self.fetch("/resolve", status=422, document_ids=ids)

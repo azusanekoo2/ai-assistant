@@ -15,7 +15,7 @@ if os.environ.get("LOCAL_SMOKE_TEST") != "1" or os.environ.get("DB_PATH") != "/a
     raise SystemExit("仅供本地 smoke 容器使用")
 
 from offline_provider import OfflineProvider
-from library_checks import verify_alias, verify_bookmark_export, verify_pdf
+from library_checks import verify_alias, verify_bookmark_export, verify_pdf, verify_word
 
 BASE = "http://127.0.0.1:8000"
 STATE = Path("/app/data/smoke-state.json")
@@ -36,6 +36,8 @@ def api(path, data=None, *, token=None, method=None, expected=200, upload=False,
             for key, value in (form or {}).items()
         )
         mime = "application/pdf" if filename.endswith(".pdf") else "text/plain"
+        if filename.endswith(".docx"):
+            mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         header = (f'--OfflineTest\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\n'
                   f'Content-Type: {mime}\r\n\r\n')
         data = fields + header.encode() + data + b"\r\n--OfflineTest--\r\n"
@@ -287,6 +289,7 @@ def verify():
         assert OfflineProvider.chats == 4 and OfflineProvider.calls == 8
         assert api("/api/health")["passage_focus"]
         state["picked"] = check_picked(user, other, doc["id"], upgraded)
+        verify_word(api, user, other)
         state["pdf"] = verify_pdf(api, user, other=other)
         state["checked"] = verify_bookmark_export(api, user, doc["id"], other)
         assert OfflineProvider.calls == 8 and OfflineProvider.chats == 5

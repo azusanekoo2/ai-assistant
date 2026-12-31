@@ -145,6 +145,7 @@ def health_check():
         "deep_model": deep_model,
         "embedding_configured": rag.is_embedding_configured(),
         "keyword_import": True,
+        "docx_import": True,
         "import_review": True,
         "passage_search": True,
         "passage_focus": True,

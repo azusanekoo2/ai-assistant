@@ -13,7 +13,7 @@ cid="$(docker run --pull=never --rm --detach --network none \
 trap 'docker stop --time 10 "$cid" >/dev/null' EXIT
 checks=/tmp/assistant-checks
 docker exec "$cid" mkdir -p "$checks"
-for script in offline_provider pdf_fixture library_checks smoke; do
+for script in offline_provider pdf_fixture word_fixture library_checks smoke; do
     docker cp "tests/container/$script.py" "$cid:$checks/$script.py"
 done
 docker exec -e PYTHONPATH=/app "$cid" python "$checks/smoke.py" init
