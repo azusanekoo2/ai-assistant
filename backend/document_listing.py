@@ -6,6 +6,44 @@ import upload_index
 
 PAGE_SIZE = 40
 MAX_PAGE = 100
+TOOL_PAGE = 20
+TOOL_NAME_LIMIT = 180
+MAX_OFFSET = 2**31 - 1
+_FILENAME_MATCH = "instr(lower(d.filename), lower(?)) > 0"
+_ORDER = " ORDER BY d.created_at DESC, d.id DESC"
+
+
+def _scope(user_id, document_ids):
+    return " WHERE d.user_id = ?" + scope_clause(document_ids), [user_id, *(document_ids or ())]
+
+
+def tool_page(user_id, *, document_ids=None, query="", limit=TOOL_PAGE, offset=0, db_path=None):
+    """给对话工具的精简目录。只查文件名与片段数，ID 不进入工具结果。"""
+    if (not isinstance(query, str) or len(query) > 120 or (query and not query.strip())
+            or type(limit) is not int or not 1 <= limit <= TOOL_PAGE
+            or type(offset) is not int or not 0 <= offset <= MAX_OFFSET):
+        raise ValueError("目录参数无效")
+    where, params = _scope(user_id, document_ids)
+    if query:
+        where += " AND " + _FILENAME_MATCH
+        params.append(query.strip())
+    # 旧记录和上传文件名可能较长，先在 SQLite 中限制读取，再显式标记省略。
+    fields = "substr(d.filename, 1, ?), d.chunk_count"
+    with get_conn(db_path) as conn:
+        conn.execute("BEGIN")
+        total = conn.execute("SELECT count(*) FROM documents d" + where, params).fetchone()[0]
+        rows = conn.execute(
+            "SELECT " + fields + " FROM documents d" + where + _ORDER + " LIMIT ? OFFSET ?",
+            (TOOL_NAME_LIMIT + 1, *params, limit, offset),
+        )
+        docs = []
+        for filename, chunks in rows:
+            item = {"filename": filename[:TOOL_NAME_LIMIT], "chunk_count": chunks}
+            if len(filename) > TOOL_NAME_LIMIT:
+                item["filename_truncated"] = True
+            docs.append(item)
+    end = offset + len(docs)
+    return {"total": total, "offset": offset, "next_offset": end if end < total else None, "documents": docs}
 
 
 def _document(row, term):
@@ -25,11 +63,7 @@ def read(conn, user_id, *, document_ids=None, limit=None, offset=0, cursor=None,
     term = query.strip()
     fields = "d.id, d.filename, d.file_size, d.chunk_count, d.embedding_model, d.index_mode, d.created_at"
     join = ""
-    where = " WHERE d.user_id = ?"
-    params = [user_id]
-    if document_ids is not None:
-        where += scope_clause(document_ids)
-        params.extend(document_ids)
+    where, params = _scope(user_id, document_ids)
     if cursor:
         where += " AND (d.created_at, d.id) < (?, ?)"
         params.extend([cursor["created_at"], cursor["id"]])
@@ -50,7 +84,7 @@ def read(conn, user_id, *, document_ids=None, limit=None, offset=0, cursor=None,
     else:
         predicates = []
         if search_in != "content":
-            predicates.append("instr(lower(d.filename), lower(?)) > 0")
+            predicates.append(_FILENAME_MATCH)
             params.append(term)
         if search_in != "filename":
             fields += ", m.chunk_index, m.content, instr(lower(m.content), lower(?)) AS position"
@@ -61,7 +95,7 @@ def read(conn, user_id, *, document_ids=None, limit=None, offset=0, cursor=None,
             params = [term, term, *params]
             predicates.append("m.id IS NOT NULL")
         where += " AND (" + " OR ".join(predicates) + ")"
-    tail = " ORDER BY d.created_at DESC, d.id DESC"
+    tail = _ORDER
     if limit is not None:
         tail += " LIMIT ?"
         params.append(limit)

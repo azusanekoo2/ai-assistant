@@ -57,11 +57,17 @@ class OfflineProvider(BaseHTTPRequestHandler):
         elif payload["messages"][-1]["role"] == "tool":
             text = payload["messages"][-1]["content"]
             assert "evidence" in text and "unrelated" not in text
+            catalog = json.loads(payload["messages"][-2]["content"])
+            assert catalog == {"total": 1, "offset": 0, "next_offset": None,
+                               "documents": [{"filename": "sample.md", "chunk_count": 1}]}
             delta, finish = {"content": "找到模拟依据。"}, "stop"
         else:
             assert tools == {"list_documents", "search_documents"}
             delta = {"tool_calls": [{
-                "index": 0, "id": "call_1", "type": "function",
+                "index": 0, "id": "call_0", "type": "function",
+                "function": {"name": "list_documents", "arguments": '{"query":"SAMPLE","limit":1}'},
+            }, {
+                "index": 1, "id": "call_1", "type": "function",
                 "function": {"name": "search_documents", "arguments": '{"query":"evidence"}'},
             }]}
             finish = "tool_calls"
