@@ -58,6 +58,34 @@ export async function uploadDocument(file, signal, keywordOnly = false) {
   return uploadResult(response, signal)
 }
 
+export function inspectImport(file, signal) {
+  const body = new FormData()
+  body.append('file', file)
+  return authJson('/api/documents/import/inspect', '文件检查失败', {
+    method: 'POST', body, signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
+  })
+}
+
+// 独立接口要求原始文件和检查结果一致。失败时不退回普通上传。
+export async function confirmImport(file, plan, signal) {
+  signal = identitySignal(signal)
+  signal.throwIfAborted()
+  if (!['hybrid', 'keyword'].includes(plan?.mode) || !/^[a-f0-9]{64}$/.test(plan.plan_id)) {
+    throw new Error('请重新检查文件后再导入')
+  }
+  const body = new FormData()
+  body.append('file', file)
+  body.append('mode', plan.mode)
+  body.append('plan_id', plan.plan_id)
+  body.append('confirmed', 'true')
+  const background = plan.mode === 'hybrid' && (plan.batches > 1 || file.size >= PREFLIGHT_BYTES)
+  const response = await authFetch('/api/documents/import/confirm', '导入失败', {
+    method: 'POST', body, headers: background ? { Prefer: 'respond-async' } : {},
+    signal: AbortSignal.any([signal, AbortSignal.timeout(600_000)]),
+  })
+  return uploadResult(response, signal)
+}
+
 export async function upgradeDocument(docId, plan, signal) {
   signal = identitySignal(signal)
   const headers = { 'Content-Type': 'application/json' }

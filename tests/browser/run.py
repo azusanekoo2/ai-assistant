@@ -33,6 +33,9 @@ from tests.browser.rebuild import verify_rebuild
 from tests.browser.registration import verify_registration
 from tests.browser.passages import verify_passages
 from tests.browser.history import verify_history
+from tests.browser.import_review import (
+    verify_import_review, verify_review_async, verify_review_guards, verify_review_mobile,
+)
 from tests.browser.groups import verify_groups
 from tests.browser.selected_passages import verify_selected_guards, verify_selected_passages
 from tests.browser.session_export import verify_export
@@ -297,7 +300,7 @@ def main():
         def isolated(name):
             # 每组流程使用独立的登录态。显式创建 context，便于模拟多个同账号标签页。
             own = browser.new_context(
-                viewport={"width": 1280, "height": 800}, has_touch=name in ("comparison", "bookmarks", "selected-passages"),
+                viewport={"width": 1280, "height": 800}, has_touch=name in ("comparison", "bookmarks", "selected-passages", "import-mobile"),
             )
             own.on("page", lambda page: page.on("pageerror", lambda err: errors.append(str(err))))
             own.set_default_timeout(7500)
@@ -318,6 +321,14 @@ def main():
             verify_recovery(tab, other, embed, capture)
             verify_keyword(tab, embed, capture)
             verify_semantic(tab, embed, capture)
+            with isolated("import-review") as page:
+                verify_import_review(page, base, register, embed, capture)
+            with isolated("import-guards") as page:
+                verify_review_guards(page, base, register, embed, capture)
+            with isolated("import-mobile") as page:
+                verify_review_mobile(page, base, register, embed, capture)
+            with isolated("import-async") as page:
+                verify_review_async(page, base, register, embed, capture)
             with isolated("history") as page:
                 verify_history(page, base, register, capture)
             with isolated("streaming") as page:

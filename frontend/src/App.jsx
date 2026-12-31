@@ -29,6 +29,7 @@ export default function App() {
         focusLimit: health.max_focus_excerpts,
         embeddingConfigured: Boolean(health.embedding_configured),
         keywordImport: Boolean(health.keyword_import),
+        importReview: Boolean(health.import_review),
         passageSearch: Boolean(health.passage_search),
         passageFocus: Boolean(health.passage_focus),
         documentGroups: Boolean(health.document_groups),

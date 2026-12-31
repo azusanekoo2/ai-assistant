@@ -1,5 +1,5 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useState } from 'react'
-import { ArrowLeft, Bookmark, BookOpen, Check, Columns2, Files, FileText, Folders, Loader2, TextSearch, Upload, X } from 'lucide-react'
+import { ArrowLeft, Bookmark, BookOpen, Check, Columns2, Files, FileSearch, FileText, Folders, Loader2, TextSearch, Upload, X } from 'lucide-react'
 import useDuplicateReview from '../useDuplicateReview'
 import useLibrarySearch from '../useLibrarySearch'
 import { UploadItem } from './DocumentSection'
@@ -9,6 +9,7 @@ import DocumentReader from './DocumentReader'
 import PassageSearch from './PassageSearch'
 import { PassagePicker, PickedBar } from './PassagePicker'
 
+const ImportReview = lazy(() => import('./ImportReview'))
 const Bookmarks = lazy(() => import('./Bookmarks'))
 const DocumentComparison = lazy(() => import('./DocumentComparison'))
 
@@ -54,6 +55,7 @@ function LibraryView({ library, onApply, backendInfo }) {
   const [groupsOpen, setGroupsOpen] = useState(false)
   const [compareIds, setCompareIds] = useState(null)
   const [bookmarksOpen, setBookmarksOpen] = useState(false)
+  const [checkingFiles, setCheckingFiles] = useState(false)
   const [bookmarkVersion, refreshBookmarks] = useState(0)
   const [groupName, setGroupName] = useState('')
   const [drag, setDrag] = useState(false)
@@ -192,6 +194,13 @@ function LibraryView({ library, onApply, backendInfo }) {
                       )}
                     </div>
                   )}
+                  {backendInfo.importReview && (
+                    <button type="button" onClick={() => setCheckingFiles(true)}
+                      className="mt-2 inline-flex w-full items-center gap-2 rounded-lg px-1 py-1.5 text-xs text-[#DCDCDC] hover:bg-[#2B2B2B]">
+                      <FileSearch className="h-3.5 w-3.5" />导入前检查
+                      <span className="ml-auto text-[#AFAFAF]">预览、去重和估算</span>
+                    </button>
+                  )}
                   <div className="mt-2 flex flex-wrap items-center gap-1 px-1 text-xs text-[#AFAFAF]">
                     <span>{review ? (lookup.busy ? '检查中' : lookup.error ? '重复资料' : `重复资料 · ${lookup.total} 组`) : term ? '搜索结果' : '最近上传'}</span>
                     {!review && backendInfo.passageSearch && documents.length > 0 && (
@@ -295,6 +304,11 @@ function LibraryView({ library, onApply, backendInfo }) {
           </footer>
         </PickedBar>
       </div>
+      {checkingFiles && (
+        <Suspense fallback={null}>
+          <ImportReview library={library} backendInfo={backendInfo} onClose={() => setCheckingFiles(false)} />
+        </Suspense>
+      )}
       {bookmarksOpen && (
         <Suspense fallback={null}>
           <Bookmarks identity={library.identity} selection={selection} missing={missing} onOpen={jumpToBookmark}

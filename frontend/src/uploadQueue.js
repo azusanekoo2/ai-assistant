@@ -1,9 +1,9 @@
-import { upgradeDocument, uploadDocument } from './api/documents.js'
+import { confirmImport, upgradeDocument, uploadDocument } from './api/documents.js'
 import { waitForUpload } from './waitForUpload.js'
 
 const PARALLEL = 2
 
-function invalidReason(file) {
+export function invalidReason(file) {
   if (!/\.(txt|md|pdf)$/i.test(file.name)) return '仅支持 .txt、.md 和 .pdf 文件'
   if (file.size > 10 * 1024 * 1024) return '文件超过 10 MB，请拆分后上传'
   if (!file.size) return '文件为空'
@@ -13,7 +13,7 @@ function invalidReason(file) {
 /** 队列只在已登录工作区内存中存在。组件只看到快照，文件与任务号不会写入浏览器存储。 */
 export function createUploadQueue(
   onJobs, onDocument,
-  { upload = uploadDocument, follow = waitForUpload, upgrade = upgradeDocument } = {},
+  { upload = uploadDocument, follow = waitForUpload, upgrade = upgradeDocument, confirm = confirmImport } = {},
 ) {
   let jobs = []
   let sequence = 0
@@ -49,9 +49,16 @@ export function createUploadQueue(
       if (!job.uploadId) {
         let result
         try {
-          result = job.upgradeId
-            ? await upgrade(job.upgradeId, job.plan, signal)
-            : await upload(job.file, signal, job.keywordOnly)
+          if (job.reviewed) {
+            // 一次确认只发一次文件，网络中断时可继续查回执，不能重发已确认的付费请求。
+            const { file, plan } = job
+            job.file = job.plan = null
+            result = await confirm(file, plan, signal)
+          } else {
+            result = job.upgradeId
+              ? await upgrade(job.upgradeId, job.plan, signal)
+              : await upload(job.file, signal, job.keywordOnly)
+          }
         } catch (error) {
           if (!error.uploadId || signal.aborted) throw error
           result = { status: 'pending', upload_id: error.uploadId, retryAfter: error.retryAfter, reused: true }
@@ -107,6 +114,17 @@ export function createUploadQueue(
         jobs.push({
           id: ++sequence, name: file.name, state: message ? 'error' : 'queued',
           message, file: message ? null : file, keywordOnly,
+        })
+      }
+      pump()
+    },
+    addReviewed(items) {
+      if (!items.length) return
+      jobs = jobs.filter((job) => !job.docId)
+      for (const { file, mode, plan_id, batches } of items) {
+        jobs.push({
+          id: ++sequence, name: file.name, file, state: 'queued', reviewed: true,
+          keywordOnly: mode === 'keyword', plan: { mode, plan_id, batches },
         })
       }
       pump()

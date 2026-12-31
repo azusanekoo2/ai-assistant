@@ -20,7 +20,7 @@ BASE = "http://127.0.0.1:8000"
 STATE = Path("/app/data/smoke-state.json")
 
 
-def api(path, data=None, *, token=None, method=None, expected=200, upload=False, background=False):
+def api(path, data=None, *, token=None, method=None, expected=200, upload=False, background=False, form=None):
     headers = {"Prefer": "respond-async"} if background else {}
     if token:
         headers["Authorization"] = f"Bearer {token}"
@@ -29,7 +29,11 @@ def api(path, data=None, *, token=None, method=None, expected=200, upload=False,
         headers["Content-Type"] = "application/json"
     if upload:
         headers["Content-Type"] = "multipart/form-data; boundary=OfflineTest"
-        data = (b'--OfflineTest\r\nContent-Disposition: form-data; name="file"; filename="sample.md"\r\n'
+        fields = b"".join(
+            f'--OfflineTest\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode()
+            for key, value in (form or {}).items()
+        )
+        data = fields + (b'--OfflineTest\r\nContent-Disposition: form-data; name="file"; filename="sample.md"\r\n'
                 b'Content-Type: text/plain\r\n\r\n' + data + b"\r\n--OfflineTest--\r\n")
     request = Request(BASE + path, data=data, headers=headers, method=method)
     try:
@@ -47,6 +51,22 @@ def api(path, data=None, *, token=None, method=None, expected=200, upload=False,
     except HTTPError as exc:
         assert exc.code == expected, (path, exc.code, exc.read(160))
         return None
+
+
+def import_checked(user, other):
+    assert api("/api/health")["import_review"]
+    base = "/api/documents/import/"
+    item = api(base + "inspect", b"evidence", token=user, upload=True)
+    plan = item["options"]["hybrid"]
+    assert plan["batches"] == 1 and item["samples"][0]["content"] == "evidence"
+    fields = {"plan_id": plan["plan_id"], "mode": "hybrid", "confirmed": "true"}
+    api(base + "confirm", b"evidence", token=other, expected=409, upload=True, form=fields)
+    api(base + "confirm", b"changed", token=user, expected=409, upload=True, form=fields)
+    assert OfflineProvider.calls == 0 and api("/api/documents", token=user)["documents"] == []
+    doc = api(base + "confirm", b"evidence", token=user, upload=True, form=fields)
+    same = api(base + "inspect", b"evidence", token=user, upload=True)["options"]
+    assert same["hybrid"]["id"] == doc["id"] and same["keyword"]["status"] == "new"
+    return doc
 
 
 def check_rebuild(user, other):
@@ -200,7 +220,7 @@ def verify():
         state = {"username": "local_smoke", "password": secrets.token_urlsafe(16)}
         user = api("/api/auth/register", state)["token"]
         other = api("/api/auth/register", {"username": "smoke_other", "password": secrets.token_urlsafe(16)})["token"]
-        doc = api("/api/documents", b"evidence", token=user, upload=True)
+        doc = import_checked(user, other)
         assert not doc["reused"] and OfflineProvider.calls == 1
         copy = api("/api/documents", b"evidence", token=user, upload=True)
         assert copy["reused"] and doc["id"] == copy["id"] and OfflineProvider.calls == 1
@@ -263,7 +283,7 @@ def verify():
         assert api("/api/health")["passage_focus"]
         state["picked"] = check_picked(user, other, doc["id"], upgraded)
         STATE.write_text(json.dumps({**state, "id": doc["id"], "upgraded": upgraded, "session": session}))
-        print("PASS image, static assets, MCP, JWT, real SDK embeddings, async upgrade, revision rebuild, scoped SSE, truncation, overview, ownership, search, exact passages")
+        print("PASS image, static assets, MCP, JWT, real SDK embeddings, async upgrade, revision rebuild, scoped SSE, truncation, overview, ownership, search, exact passages, import review")
     else:
         state = json.loads(STATE.read_text())
         doc_id = state.pop("id")
