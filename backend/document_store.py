@@ -7,6 +7,8 @@ import uuid
 from vector_data import StagedVectors, vector_blobs
 from storage import get_conn, now_iso, scope_clause
 import bookmark_store
+import document_listing
+from document_listing import list_documents, search_documents
 import upload_index
 
 # ==================== 知识库文档与向量切片 CRUD（按 user_id 严格隔离） ====================
@@ -77,18 +79,6 @@ def create_document_with_chunks(
         "index_mode": mode,
         "created_at": now,
     }
-
-
-def list_documents(user_id: str, db_path: Path | None = None, *, document_ids=None) -> list[dict]:
-    """按上传时间倒序获取指定账户内的文档。"""
-    with get_conn(db_path) as conn:
-        rows = conn.execute(
-            """SELECT id, user_id, filename, file_size, chunk_count, embedding_model, index_mode, created_at
-               FROM documents d WHERE d.user_id = ?""" + scope_clause(document_ids) +
-            " ORDER BY created_at DESC, id DESC",
-            (user_id, *(document_ids or [])),
-        )
-        return [dict(row) for row in rows]
 
 
 def delete_document(
@@ -184,39 +174,6 @@ def has_vectors(user_id, endpoint, model, db_path=None, document_ids=None):
         ).fetchone())
 
 
-def search_documents(user_id, query, *, limit=40, offset=0, db_path=None):
-    """在自己的文档名和原文中按字面搜索。每份文档最多返回第一个匹配片段的短摘录。"""
-    term = query.strip()
-    if not term:
-        return {"documents": [], "has_more": False}
-    with get_conn(db_path) as conn:
-        rows = conn.execute(
-            """SELECT d.id, d.filename, d.file_size, d.chunk_count, d.embedding_model, d.index_mode, d.created_at,
-                      m.chunk_index, m.content, instr(lower(m.content), lower(:term)) AS position
-               FROM documents d
-               LEFT JOIN doc_chunks m ON m.id = (
-                   SELECT c.id FROM doc_chunks c
-                   WHERE c.doc_id = d.id AND instr(lower(c.content), lower(:term)) > 0
-                   ORDER BY c.chunk_index LIMIT 1
-               )
-               WHERE d.user_id = :uid
-                 AND (instr(lower(d.filename), lower(:term)) > 0 OR m.id IS NOT NULL)
-               ORDER BY d.created_at DESC, d.id DESC LIMIT :limit OFFSET :offset""",
-            {"uid": user_id, "term": term, "limit": limit + 1, "offset": offset},
-        ).fetchall()
-    docs = []
-    for row in rows[:limit]:
-        doc = dict(row)
-        content = doc.pop("content")
-        position = doc.pop("position")
-        if content:
-            start = max(0, position - 41)
-            end = min(len(content), position + len(term) + 62)
-            doc["excerpt"] = ("…" if start else "") + content[start:end] + ("…" if end < len(content) else "")
-        docs.append(doc)
-    return {"documents": docs, "has_more": len(rows) > limit}
-
-
 def read_chunks(user_id, doc_id, *, endpoint, model, page=1, size=6, query="", db_path=None):
     """在同一快照下返回元信息和有界的纯文本页。切片编号始终沿用原始引用编号。"""
     query = query.strip()
@@ -281,7 +238,7 @@ def has_documents(user_id, db_path=None):
         return bool(conn.execute("SELECT 1 FROM documents WHERE user_id = ? LIMIT 1", (user_id,)).fetchone())
 
 
-def duplicate_groups(user_id: str, db_path: Path | None = None) -> dict:
+def duplicate_groups(user_id: str, db_path: Path | None = None, *, details=False) -> dict:
     """显式检查本账号中已有的相同正文。只读操作，跳过不同片段数或不同首尾的候选。"""
     with get_conn(db_path) as conn:
         conn.execute("BEGIN")
@@ -319,7 +276,16 @@ def duplicate_groups(user_id: str, db_path: Path | None = None) -> dict:
                     skipped += 1
                     continue
                 matches.setdefault(digest, []).append(key)
-        return {"groups": [ids for ids in matches.values() if len(ids) > 1], "skipped": skipped}
+        groups = [ids for ids in matches.values() if len(ids) > 1]
+        result = {"groups": groups, "skipped": skipped}
+        if details:
+            # 分页客户端可能还没有加载这些资料。仅补齐同一快照中的重复成员，不返回原文。
+            ids = [key for group in groups for key in group]
+            result["documents"] = [
+                doc for i in range(0, len(ids), document_listing.MAX_PAGE)
+                for doc in document_listing.read(conn, user_id, document_ids=ids[i:i + document_listing.MAX_PAGE])
+            ]
+        return result
 
 
 def verified_text(conn, user_id, doc_id, count):

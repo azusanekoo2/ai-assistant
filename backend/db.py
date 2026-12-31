@@ -152,6 +152,9 @@ def init_db(db_path: Path | None = None) -> None:
         )
         # 资料组同时建立文档所有者的联合唯一索引，兼容旧库、无需重建原表。
         document_groups.initialize(conn)
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_documents_recent ON documents(user_id, created_at DESC, id DESC)"
+        )
         upload_index.initialize(conn)
         bookmark_store.initialize(conn)
         conn.execute(

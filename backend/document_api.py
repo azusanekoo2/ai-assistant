@@ -14,6 +14,7 @@ import document_comparison
 import document_focus
 from document_focus import DocumentIds, Passages
 import document_groups
+import library_api
 import document_store
 import rag
 import retrieval
@@ -22,22 +23,7 @@ import session_store
 import upload_index
 
 router = APIRouter(tags=["文档资料"])
-
-
-@router.get("/api/documents", summary="获取当前用户的知识库文档列表")
-def list_documents(current_user: dict = Depends(auth.get_current_user)):
-    # 先取未完成列表，再读文档。临界点完成的任务最多暂时同时出现在两者，不会被漏掉。
-    with db.get_conn() as conn:
-        pending = upload_index.list_pending(conn, current_user["id"])
-    return JSONResponse(
-        {"documents": db.list_documents(current_user["id"]), "pending_uploads": pending},
-        headers={"Cache-Control": "no-store"},
-    )
-
-
-@router.get("/api/documents/duplicates", summary="只读检查当前账号中片段完全相同的资料")
-def duplicates(current_user: dict = Depends(auth.get_current_user)):
-    return JSONResponse(document_store.duplicate_groups(current_user["id"]), headers={"Cache-Control": "no-store"})
+router.include_router(library_api.router)
 
 
 class Comparison(BaseModel):
