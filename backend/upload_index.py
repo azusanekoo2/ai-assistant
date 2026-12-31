@@ -10,6 +10,8 @@ import uuid
 
 LEASE_SECONDS = 120
 RETRY_SECONDS = 5
+# 每份资料额外保留的文件摘要上限。原始预检键单独存放，不受淘汰影响。
+MAX_FILE_ALIASES = 16
 # 提取器或切片规则改变时更新，确保旧的原文件快速命中不会绕过新规则。
 PARSER_REVISION = "text-pdf-v1"
 
@@ -47,6 +49,17 @@ _LOOKUP = """
 
 def initialize(conn: sqlite3.Connection) -> None:
     conn.execute(SCHEMA)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS document_file_aliases (
+            seq INTEGER PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            doc_id TEXT NOT NULL,
+            file_key TEXT NOT NULL,
+            FOREIGN KEY (user_id, doc_id) REFERENCES documents(user_id, id) ON DELETE CASCADE,
+            UNIQUE (user_id, file_key, doc_id)
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_doc_aliases ON document_file_aliases(user_id, doc_id, seq)")
     columns = {r["name"] for r in conn.execute("PRAGMA table_info(document_uploads)")}
     for name, definition in {
         "upload_id": "TEXT", "source_key": "TEXT", "file_key": "TEXT",
@@ -121,6 +134,20 @@ def lookup_source(conn, user_id, key):
     if result["status"] == "pending":
         result["upload_id"] = row["upload_id"]
     return result
+
+
+def lookup_alias(conn, user_id, file_key, endpoint, model, *, keyword_only):
+    """只读查找已经完整解析过的其他文件版本。按当前索引过滤，升级后自动跟随原文档。"""
+    query = _LOOKUP + """
+        AND u.doc_id IN (SELECT doc_id FROM document_file_aliases WHERE user_id = ? AND file_key = ?)
+        AND d.index_mode = ?
+    """
+    params = (user_id, user_id, file_key, "keyword" if keyword_only else "hybrid")
+    if not keyword_only:
+        query += " AND d.embedding_space = ? AND d.embedding_model = ?"
+        params += (space_id(endpoint, model), model)
+    row = conn.execute(query, params).fetchone()
+    return _status(row, user_id) or {"status": "missing"}
 
 
 def list_pending(conn, user_id):
@@ -273,6 +300,39 @@ class Upload:
         ).fetchone():
             raise IndexConflict("该资料正在建立另一份语义索引")
 
+    def _reuse(self, conn, row):
+        doc = _document(row, self.user_id)
+        if self.upgrade_id or not self.source:
+            return doc
+        doc_id = row["doc_id"]
+        if not row["source_key"] or (self.file_key and not row["file_key"]):
+            # 旧版索引只在服务端重算切片且指纹相同时补记摘要，不改首份预检键。
+            original = row["source_key"] if self.space is None else None
+            conn.execute(
+                """UPDATE document_uploads SET source_key = COALESCE(source_key, ?),
+                          file_key = COALESCE(file_key, ?)
+                   WHERE user_id = ? AND fingerprint = ? AND doc_id = ?""",
+                (self.source, original or self.file_key, *self.key, doc_id),
+            )
+        if self.file_key and self.file_key != row["file_key"] and row["source_key"] != self.source:
+            # 与写入同时核对账号、指纹及归属，防止并发删除或升级后留下过期关系。
+            inserted = conn.execute(
+                """INSERT INTO document_file_aliases(user_id, doc_id, file_key)
+                   SELECT u.user_id, u.doc_id, ? FROM document_uploads u
+                   JOIN documents d ON d.user_id = u.user_id AND d.id = u.doc_id
+                   WHERE u.user_id = ? AND u.fingerprint = ? AND u.doc_id = ? AND u.source_key <> ?
+                   ON CONFLICT(user_id, file_key, doc_id) DO NOTHING""",
+                (self.file_key, *self.key, doc_id, self.source),
+            ).rowcount
+            if inserted:
+                conn.execute(
+                    """DELETE FROM document_file_aliases WHERE user_id = ? AND doc_id = ?
+                       AND seq IN (SELECT seq FROM document_file_aliases
+                                   WHERE user_id = ? AND doc_id = ? ORDER BY seq DESC LIMIT -1 OFFSET ?)""",
+                    (self.user_id, doc_id, self.user_id, doc_id, MAX_FILE_ALIASES),
+                )
+        return doc
+
     def claim(self, conn: sqlite3.Connection) -> dict | None:
         """返回已有文档，或认领成功时返回 None。已有任务运行时抛出 Pending。"""
         if self.upgrade_id and not conn.in_transaction:
@@ -284,15 +344,7 @@ class Upload:
             self._guard_upgrade(conn, row, now)
         if row:
             if row["doc_id"] is not None:
-                if self.source and (not row["source_key"] or (self.file_key and not row["file_key"])):
-                    # 旧版索引只在服务端重算切片且指纹相同时补记摘要，不改首份预检键。
-                    conn.execute(
-                        """UPDATE document_uploads SET source_key = COALESCE(source_key, ?),
-                                  file_key = COALESCE(file_key, ?)
-                           WHERE user_id = ? AND fingerprint = ? AND doc_id = ?""",
-                        (self.source, self.file_key, *self.key, row["doc_id"]),
-                    )
-                return _document(row, self.user_id)
+                return self._reuse(conn, row)
             if row["expires_at"] > now:
                 raise Pending(row["upload_id"])
 
@@ -315,7 +367,7 @@ class Upload:
             # 首次读取与写入之间已有其他请求认领或完成。此时仍在写事务中。
             row = conn.execute(lookup, self.key).fetchone()
             if row["doc_id"] is not None:
-                return _document(row, self.user_id)
+                return self._reuse(conn, row)
             raise Pending(row["upload_id"])
 
     def renew(self, conn):

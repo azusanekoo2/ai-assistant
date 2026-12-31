@@ -145,11 +145,15 @@ def _lookup(req, user_id, *, keyword_only):
     _, endpoint, model = rag.get_embedding_config()
     key = upload_index.source_key(user_id, endpoint, model, req.kind, req.size, req.sha256, keyword_only=keyword_only)
     with db.get_conn() as conn:
+        conn.execute("BEGIN")
         result = upload_index.lookup_source(conn, user_id, key)
+        original = key
         if not keyword_only and result["status"] == "missing":
             original = upload_index.source_key(user_id, endpoint, model, req.kind, req.size, req.sha256,
                                                keyword_only=True)
             result = upload_index.lookup_source(conn, user_id, upload_index.upgraded_key(original, endpoint, model))
+        if result["status"] == "missing":
+            result = upload_index.lookup_alias(conn, user_id, original, endpoint, model, keyword_only=keyword_only)
     return JSONResponse(result, headers=_upload_headers(pending=result["status"] == "pending"))
 
 

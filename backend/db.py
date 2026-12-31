@@ -97,7 +97,6 @@ def init_db(db_path: Path | None = None) -> None:
         )
 
         conn.execute("BEGIN IMMEDIATE")
-        upload_index.initialize(conn)
 
         # 平滑迁移：为阶段 2/3 老库补齐新列，确保历史数据零丢失
         session_cols = _table_columns(conn, "sessions")
@@ -153,6 +152,7 @@ def init_db(db_path: Path | None = None) -> None:
         )
         # 资料组同时建立文档所有者的联合唯一索引，兼容旧库、无需重建原表。
         document_groups.initialize(conn)
+        upload_index.initialize(conn)
         bookmark_store.initialize(conn)
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_chunks_doc_position ON doc_chunks(doc_id, chunk_index)"

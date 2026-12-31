@@ -1,5 +1,6 @@
 """仅在隔离的本地验证容器内执行。标准库模拟兼容对话与向量服务，真实调用 SDK。"""
 
+import hashlib
 from http.server import ThreadingHTTPServer
 import json
 import os
@@ -51,6 +52,18 @@ def api(path, data=None, *, token=None, method=None, expected=200, upload=False,
     except HTTPError as exc:
         assert exc.code == expected, (path, exc.code, exc.read(160))
         return None
+
+
+def verify_alias(user, doc_id, other=None):
+    raw = "evidence".encode("utf-16")
+    path = "/api/documents/preflight"
+    digest = {"kind": "utf16", "size": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+    if other:
+        assert api(path, digest, token=user)["status"] == "missing"
+        same = api("/api/documents", raw, token=user, upload=True)
+        assert same["reused"] and same["id"] == doc_id
+        assert api(path, digest, token=other)["status"] == "missing"
+    assert api(path, digest, token=user)["document"]["id"] == doc_id
 
 
 def import_checked(user, other):
@@ -221,6 +234,7 @@ def verify():
         user = api("/api/auth/register", state)["token"]
         other = api("/api/auth/register", {"username": "smoke_other", "password": secrets.token_urlsafe(16)})["token"]
         doc = import_checked(user, other)
+        verify_alias(user, doc["id"], other)
         assert not doc["reused"] and OfflineProvider.calls == 1
         copy = api("/api/documents", b"evidence", token=user, upload=True)
         assert copy["reused"] and doc["id"] == copy["id"] and OfflineProvider.calls == 1
@@ -283,7 +297,7 @@ def verify():
         assert api("/api/health")["passage_focus"]
         state["picked"] = check_picked(user, other, doc["id"], upgraded)
         STATE.write_text(json.dumps({**state, "id": doc["id"], "upgraded": upgraded, "session": session}))
-        print("PASS image, static assets, MCP, JWT, real SDK embeddings, async upgrade, revision rebuild, scoped SSE, truncation, overview, ownership, search, exact passages, import review")
+        print("PASS image, static assets, MCP, JWT, real SDK embeddings, async upgrade, revision rebuild, UTF-16 reuse, scoped SSE, truncation, overview, ownership, search, exact passages, import review")
     else:
         state = json.loads(STATE.read_text())
         doc_id = state.pop("id")
@@ -292,6 +306,7 @@ def verify():
         session = state.pop("session")
         picked = state.pop("picked")
         user = api("/api/auth/login", state)["token"]
+        verify_alias(user, doc_id)
         docs = api("/api/documents", token=user)["documents"]
         assert {d["id"] for d in docs} == {doc_id, upgraded}
         assert all(d["index_mode"] == "hybrid" for d in docs)
@@ -324,7 +339,7 @@ def verify():
         copy = api("/api/documents", b"evidence", token=user, upload=True)
         assert copy["reused"] and copy["id"] == doc_id and OfflineProvider.calls == 0
         assert OfflineProvider.chats == 0
-        print("PASS persistent documents, groups, private notes, pinned title, export, citation and trace after restart, zero new model requests")
+        print("PASS persistent documents, aliases, groups, private notes, pinned title, export, citation and trace after restart, zero new model requests")
 
 
 with ThreadingHTTPServer(("127.0.0.1", 9193), OfflineProvider) as server:
