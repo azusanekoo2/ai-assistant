@@ -52,6 +52,7 @@ function FileRow({ row, mode, busy, onToggle }) {
                       <p className="mt-1.5 text-sm leading-6 whitespace-pre-wrap text-[#ECECEC]">{sample.content}</p>
                     </div>
                   ))}
+                  {data.format === 'DOCX' && <p>只读正文和表格，跳过页眉、页脚、批注和图片。请核对自动编号与复杂排版。</p>}
                   {data.pdf_page_count && <p>这里的页码来自本次文件。复用时保留资料库中原文件的页码。</p>}
                   <p>切片合计 {count(data.index_characters)} 字符，包含相邻片段的重叠部分。</p>
                 </div>
@@ -98,7 +99,7 @@ export default function ImportReview({ library, backendInfo, onClose }) {
     inspectFiles(files, signal, (result) => {
       if (signal.aborted) return
       setRows((previous) => previous.map((row) => row.id === result.id ? result : row))
-    })
+    }, { formats: library.formats })
   }
   const changeMode = (value) => {
     setMode(value)
@@ -129,7 +130,7 @@ export default function ImportReview({ library, backendInfo, onClose }) {
           <div className="space-y-3 border-b border-[#383838] py-4 text-xs leading-relaxed text-[#C0C0C0]">
             <p>选择或拖入文件后，将上传到应用服务器解析。检查不入库，不调用模型。确认导入会再次上传勾选的文件。</p>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <input ref={input} type="file" multiple className="hidden" accept=".md,.txt,.pdf"
+              <input ref={input} type="file" multiple className="hidden" accept={library.formats.accept}
                 onChange={(e) => { check(Array.from(e.target.files || [])); e.target.value = '' }} />
               <button type="button" className="rounded-full border border-[#555] px-3 py-2 text-sm text-[#ECECEC] hover:bg-[#333]"
                 onClick={() => input.current?.click()}>{rows.length ? '重新选择文件' : '选择文件并检查'}</button>
@@ -138,7 +139,7 @@ export default function ImportReview({ library, backendInfo, onClose }) {
                   disabled={busy} onClick={() => check(rows.map((r) => r.file))}>
                   <RefreshCw className="h-3.5 w-3.5" />重新检查
                 </button>
-              ) : <span>TXT、Markdown、PDF · 单份最多 10 MB</span>}
+              ) : <span>{library.formats.label} · 单份最多 10 MB</span>}
             </div>
             <div role="group" aria-label="本批导入方式" className="flex gap-4 text-sm text-[#ECECEC]">
               {[['keyword', '仅关键词'], ['hybrid', '语义和关键词']].map(([value, label]) => (

@@ -91,7 +91,7 @@ export default function LibraryResults({
         ))}
         {!lookup.busy && !lookup.error && !lookup.results.length && (
           <p className="p-4 text-center text-sm leading-relaxed text-[#AFAFAF]">
-            {review ? '没有找到重复资料' : (term || lookup.filtered || lookup.number > 1) ? '未找到相关资料' : '可多选或拖入 TXT、MD 和 PDF 文件，单个文件最大 10 MB。'}
+            {review ? '没有找到重复资料' : (term || lookup.filtered || lookup.number > 1) ? '未找到相关资料' : `可多选或拖入 ${library.formats.label} 文件，单个文件最大 10 MB。`}
           </p>
         )}
 

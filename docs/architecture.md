@@ -15,7 +15,7 @@ flowchart TB
             Static["静态前端托管<br/>/ 与 /assets（防路径穿越校验）"]
             Auth["多用户认证门禁 auth.py<br/>bcrypt 加盐哈希 · PyJWT 7天通行证"]
             Core["对话路由 main.py + chat_stream.py<br/>SSE 流式 · 多工具循环 · Token 累加记账"]
-            RAG["Hybrid RAG 引擎 rag.py<br/>文本/PDF 解析 · 滑动窗口切块 · 向量+关键词 RRF"]
+            RAG["Hybrid RAG 引擎 rag.py<br/>文本/PDF/DOCX 解析 · 滑动窗口切块 · 向量+关键词 RRF"]
             Web["联网工具 web_tools.py<br/>ddgs 搜索 · httpx 网页抓取 · SSRF 内网拦截"]
         end
 

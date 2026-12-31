@@ -1,14 +1,8 @@
+import { invalidReason } from './documentFormats.js'
 import { confirmImport, upgradeDocument, uploadDocument } from './api/documents.js'
 import { waitForUpload } from './waitForUpload.js'
 
 const PARALLEL = 2
-
-export function invalidReason(file) {
-  if (!/\.(txt|md|pdf)$/i.test(file.name)) return '仅支持 .txt、.md 和 .pdf 文件'
-  if (file.size > 10 * 1024 * 1024) return '文件超过 10 MB，请拆分后上传'
-  if (!file.size) return '文件为空'
-  return ''
-}
 
 /** 队列只在已登录工作区内存中存在。组件只看到快照，文件与任务号不会写入浏览器存储。 */
 export function createUploadQueue(
@@ -106,11 +100,11 @@ export function createUploadQueue(
   }
 
   return {
-    add(files, keywordOnly = false) {
+    add(files, keywordOnly = false, formats) {
       if (!files.length) return
       jobs = jobs.filter((job) => !job.docId)
       for (const file of files) {
-        const message = invalidReason(file)
+        const message = invalidReason(file, formats)
         jobs.push({
           id: ++sequence, name: file.name, state: message ? 'error' : 'queued',
           message, file: message ? null : file, keywordOnly,

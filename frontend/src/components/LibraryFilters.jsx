@@ -2,14 +2,14 @@ import { useState } from 'react'
 import { ListFilter, X } from 'lucide-react'
 import { iconButton, Modal, primary, SearchField } from './LibraryControls'
 
-const options = [
+const choices = (formats) => [
   ['search_in', '搜索范围', [['', '文件名和正文'], ['filename', '仅文件名'], ['content', '仅正文']]],
-  ['file_type', '文件类型', [['', '全部类型'], ['pdf', 'PDF'], ['md', 'Markdown'], ['txt', 'TXT']]],
+  ['file_type', '文件类型', [['', '全部类型'], ...formats.types]],
   ['index_mode', '索引方式', [['', '全部方式'], ['keyword', '仅关键词'], ['hybrid', '语义和关键词']]],
   ['saved', '收藏状态', [['', '全部资料'], ['bookmarks', '有收藏'], ['notes', '有备注']]],
 ]
 
-function FilterDialog({ filters, onApply, onClose }) {
+function FilterDialog({ options, filters, onApply, onClose }) {
   const [draft, setDraft] = useState(filters)
   const set = (key, value) => {
     const updated = { ...draft }
@@ -46,8 +46,9 @@ function FilterDialog({ filters, onApply, onClose }) {
   )
 }
 
-export default function LibraryFilters({ value, onChange, enabled, filters, apply }) {
+export default function LibraryFilters({ formats, value, onChange, enabled, filters, apply }) {
   const [open, setOpen] = useState(false)
+  const options = choices(formats)
   const labels = options.flatMap(([key, , values]) => values.filter(([v]) => v && filters[key] === v).map(([, s]) => s))
   const placeholder = { filename: '搜索文件名', content: '搜索正文' }[filters.search_in] || '搜索文件名或正文'
   return (
@@ -72,7 +73,7 @@ export default function LibraryFilters({ value, onChange, enabled, filters, appl
             onClick={() => apply({})}><X className="h-3.5 w-3.5" /></button>
         </div>
       )}
-      {open && <FilterDialog filters={filters} onApply={apply} onClose={() => setOpen(false)} />}
+      {open && <FilterDialog filters={filters} options={options} onApply={apply} onClose={() => setOpen(false)} />}
     </>
   )
 }

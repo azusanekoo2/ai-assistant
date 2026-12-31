@@ -35,6 +35,7 @@ from tests.browser.rebuild import verify_rebuild
 from tests.browser.registration import verify_registration
 from tests.browser.passages import verify_passages
 from tests.browser.pdf_pages import verify_pdf_pages
+from tests.browser.word import verify_word
 from tests.browser.history import verify_history
 from tests.browser.import_review import (
     verify_import_review, verify_review_async, verify_review_guards, verify_review_mobile,
@@ -306,7 +307,7 @@ def main():
         def isolated(name):
             # 每组流程使用独立的登录态。显式创建 context，便于模拟多个同账号标签页。
             own = browser.new_context(
-                viewport={"width": 1280, "height": 800}, has_touch=name in ("comparison", "bookmarks", "selected-passages", "import-mobile", "library-filters", "pdf-pages", "bookmark-export"),
+                viewport={"width": 1280, "height": 800}, has_touch=name in ("comparison", "bookmarks", "selected-passages", "import-mobile", "library-filters", "pdf-pages", "bookmark-export", "word"),
             )
             own.on("page", lambda page: page.on("pageerror", lambda err: errors.append(str(err))))
             own.set_default_timeout(7500)
@@ -335,6 +336,8 @@ def main():
                 verify_library_scope_guards(page, base, register, embed, capture)
             with isolated("library-edits") as page:
                 verify_library_edits(page, base, register, embed, capture)
+            with isolated("word") as page:
+                verify_word(page, base, register, embed, capture)
             with isolated("pdf-pages") as page:
                 verify_pdf_pages(page, base, register, embed, capture)
             with isolated("encoding") as page:

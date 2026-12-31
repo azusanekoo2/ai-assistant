@@ -72,7 +72,7 @@ export default function DocumentSection({ library, backendInfo }) {
         {error && <p role="alert" className="mb-1.5 text-xs text-rose-300">{error}</p>}
         {!library.panel && jobs.filter((job) => job.state !== 'done').map((job) => <UploadItem key={job.id} job={job} queue={queue} />)}
         {!documents.length && !jobs.length && (
-          <p className="py-1 text-xs leading-relaxed text-[#9B9B9B]">可多选 .md / .txt / .pdf，单个文件不超过 10 MB。</p>
+          <p className="py-1 text-xs leading-relaxed text-[#9B9B9B]">可多选 {library.formats.label}，单个文件不超过 10 MB。</p>
         )}
         {documents.slice(0, LIBRARY_PAGE_SIZE).map((doc) => (
           <div key={doc.id} className="group flex items-center gap-1.5 rounded-lg py-0.5 pl-1.5 text-xs text-[#D4D4D4] hover:bg-[#242424]">

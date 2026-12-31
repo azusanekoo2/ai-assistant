@@ -21,7 +21,7 @@ export default function Library(props) {
 }
 
 function LibraryView({ library, onApply, backendInfo }) {
-  const { panel, documents, total, catalog, queue } = library
+  const { panel, documents, total, catalog } = library
   const [filters, setFilters] = useState({})
   const [search, setSearch] = useState('')
   const [passages, setPassages] = useState(false)
@@ -107,7 +107,7 @@ function LibraryView({ library, onApply, backendInfo }) {
     setDrag(false)
     setDetail(false)
     clearSearch()
-    queue.add(Array.from(event.dataTransfer.files), library.keywordOnly)
+    library.addFiles(Array.from(event.dataTransfer.files))
   }
 
   return (
@@ -168,7 +168,7 @@ function LibraryView({ library, onApply, backendInfo }) {
             ) : (
               <>
                 <div className="shrink-0 p-3.5 pb-2">
-                  <LibraryFilters value={search} onChange={updateSearch} enabled={catalog.paged && !review}
+                  <LibraryFilters formats={library.formats} value={search} onChange={updateSearch} enabled={catalog.paged && !review}
                     filters={filters} apply={applyFilters} />
                   {backendInfo.keywordImport && (
                     <div className="mt-3 px-1 text-xs text-[#B4B4B4]">

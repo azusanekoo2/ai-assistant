@@ -1,5 +1,5 @@
 import { inspectImport } from './api/documents.js'
-import { invalidReason } from './uploadQueue.js'
+import { invalidReason } from './documentFormats.js'
 
 const opaque = (value) => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
 const positive = (value) => Number.isSafeInteger(value) && value > 0
@@ -23,13 +23,13 @@ export function validReview(data) {
 }
 
 // 检查与正式导入相互独立。一个文件失败不阻塞其余文件，中途换号或关闭弹窗不再出队。
-export async function inspectFiles(files, signal, onResult, inspect = inspectImport) {
+export async function inspectFiles(files, signal, onResult, { inspect = inspectImport, formats } = {}) {
   let cursor = 0
   async function worker() {
     while (!signal.aborted && cursor < files.length) {
       const id = cursor++
       const file = files[id]
-      const invalid = invalidReason(file)
+      const invalid = invalidReason(file, formats)
       if (invalid) {
         onResult({ id, file, error: invalid })
         continue

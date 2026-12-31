@@ -1,6 +1,6 @@
 # 个人 AI 知识助手与多工具 Agent 工作台
 
-用浏览器管理自己的 TXT、Markdown 和 PDF 资料，按原文查找、核对引用，或选定资料向模型提问。系统使用 React 19、FastAPI 和 SQLite WAL，支持多账号、流式回答、网页检索与需要用户确认的 MCP 工具。
+用浏览器管理自己的 TXT、Markdown、PDF 和 [Word 文档](docs/word.md)，按原文查找、核对引用，或选定资料向模型提问。系统使用 React 19、FastAPI 和 SQLite WAL，支持多账号、流式回答、网页检索与需要用户确认的 MCP 工具。
 
 **初次体验不需要模型密钥。** 启动后注册账号，打开「资料库」，选择「关键词导入」，导入 [示例手册](docs/sample-rag-handbook.md)。输入 `ERR-E407`，打开命中的片段，即可查看上下文或复制原文。模型配置与数据流见 [资料库使用说明](docs/library.md)。
 

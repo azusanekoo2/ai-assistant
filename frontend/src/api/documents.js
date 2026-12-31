@@ -30,6 +30,7 @@ export function resolveDocuments(ids, signal) {
 // 与服务端使用相同的文件种类。旧服务用 text 解析过的 UTF-16/32 可能含乱码。
 export function uploadKind(name, bytes) {
   if (/\.pdf$/i.test(name)) return 'pdf'
+  if (/\.docx$/i.test(name)) return 'docx'
   const [a, b, c, d] = new Uint8Array(bytes, 0, Math.min(4, bytes.byteLength))
   if ((a === 0xff && b === 0xfe && c === 0 && d === 0) ||
       (a === 0 && b === 0 && c === 0xfe && d === 0xff)) return 'utf32'
@@ -63,6 +64,7 @@ async function preflight(file, signal, path) {
       return { ...result, reused: true, retryAfter: response.headers.get('Retry-After') }
     }
   } catch (err) {
+    if (err.status === 422 && kind === 'docx') throw new Error('当前服务不支持 DOCX 导入，请更新服务')
     if (err.status === 422 && (kind === 'utf16' || kind === 'utf32')) {
       throw new Error('服务暂未支持该编码。请更新服务或另存为 UTF-8 后上传')
     }

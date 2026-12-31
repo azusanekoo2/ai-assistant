@@ -69,7 +69,7 @@ test('inspection runs two at a time and validates local files before HTTP', asyn
     return task.promise
   }
   const files = [file('bad.exe'), file('a.md'), new File([], 'empty.txt'), file('b.md'), file('c.md')]
-  const done = inspectFiles(files, new AbortController().signal, (item) => results.push(item), inspect)
+  const done = inspectFiles(files, new AbortController().signal, (item) => results.push(item), { inspect })
   assert.deepEqual(work.map((r) => r.file.name), ['a.md', 'b.md'])
   work[1].reject(new TypeError('network'))
   await setImmediate()
@@ -89,11 +89,11 @@ test('inspection runs two at a time and validates local files before HTTP', asyn
 test('closing inspection cancels queued work and ignores both late successes and errors', async () => {
   const controller = new AbortController()
   const work = []
-  const done = inspectFiles([file('a.txt'), file('b.txt'), file('c.txt')], controller.signal, assert.fail, () => {
+  const done = inspectFiles([file('a.txt'), file('b.txt'), file('c.txt')], controller.signal, assert.fail, { inspect: () => {
     const task = Promise.withResolvers()
     work.push(task)
     return task.promise
-  })
+  } })
   controller.abort()
   work[0].resolve(preview())
   work[1].reject(new Error('late'))

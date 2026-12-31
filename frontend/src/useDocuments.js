@@ -4,6 +4,7 @@ import useSelectedDocuments from './useSelectedDocuments'
 import { deleteDocument, fetchLibrary, renameDocument } from './api/documents'
 import { currentScope, focusScope } from './documentScope'
 import { passageRequest, positionsFromScope, validPassageScope } from './passageSelection'
+import { basicFormats, wordFormats } from './documentFormats'
 import { createUploadQueue } from './uploadQueue'
 
 function lastScope(messages) {
@@ -12,6 +13,7 @@ function lastScope(messages) {
 
 export default function useDocuments({ catalog: initialCatalog, pendingUploads, messages, identity }, backendInfo) {
   const [preferKeyword, setPreferKeyword] = useState(false)
+  const formats = backendInfo.docxImport ? wordFormats : basicFormats
   const keywordOnly = preferKeyword || Boolean(backendInfo.keywordImport && !backendInfo.embeddingConfigured)
   const [catalog, setCatalog] = useState(initialCatalog)
   const { documents, total } = catalog
@@ -122,7 +124,7 @@ export default function useDocuments({ catalog: initialCatalog, pendingUploads, 
 
   return {
     catalog, documents, total, verification, jobs, queue, remove, refresh, refreshing, error, rename, identity,
-    keywordOnly, setPreferKeyword,
+    keywordOnly, setPreferKeyword, formats, addFiles: (files) => queue.add(files, keywordOnly, formats),
     reviewPassages: () => { setPanel({ reviewPassages: true }); refresh() },
     panel, open, close: () => setPanel(null), removing, confirmRemoval,
     scope, missing, focus, setFocus, focusLimit, setScope, restoreScope: (history) => setScope(lastScope(history)),

@@ -5,6 +5,7 @@
 在侧栏点「文档资料」，或在输入框旁点书本图标。资料库支持多选和拖入文件。文件上传到应用服务器，浏览器不会把待上传文件或正文写入本地存储。
 
 - TXT、Markdown 支持 UTF-8、UTF-8 BOM、GB18030 和带字节序标记（BOM）的 UTF-16、UTF-32。PDF 需要可提取的文字。扫描件需另行识别，受密码保护而无法读取的 PDF 需先解锁。
+- [Word 文档](word.md)支持普通 .docx，提取正文与表格。带宏、加密或 .doc 请先另存为普通 .docx。
 - 单个文件最多 10 MiB，PDF 提取文本另有 10,485,760 字符限制。系统按段落、句子和滑动窗口切片，每片通常最多 500 字，可能与相邻片段重复最多 80 字。片段里的换行、空格和页间分隔可能与源文件有差异。
 - 新导入的 PDF 可按物理页码定位，引用按片段标明所涉页。封面和空白页计入总数。检查、复用和旧数据的处理见 [PDF 页码](pdf-pages.md)。
 - 保存的是文档元信息、可检索片段与可选向量。请自己保管原始文件，当前系统无法从切片原样还原 PDF 版式或附件。
@@ -122,7 +123,7 @@
 | HTTP 方法与路径 | 说明 |
 |---|---|
 | `GET /api/documents` | 返回当前账号的 `documents` 和最近 100 个仍有效的 `pending_uploads` |
-| `POST /api/documents/preflight` | 传入 `{kind, size, sha256}`，种类为 `text`、`utf16`、`utf32` 或 `pdf`，只查询语义索引 |
+| `POST /api/documents/preflight` | 传入 `{kind, size, sha256}`，种类为 `text`、`utf16`、`utf32`、`pdf` 或 `docx`，只查询语义索引 |
 | `POST /api/documents/keyword/preflight` | 只核对本人关键词资料 |
 | `POST /api/documents` | 表单文件字段 `file`，默认同步入库，可传 `Prefer: respond-async` |
 | `POST /api/documents/keyword` | 关键词专用导入路径，无需向量服务 |

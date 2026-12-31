@@ -10,9 +10,9 @@ export function UploadButton({ library, className }) {
   return (
     <>
       <input
-        ref={input} type="file" multiple accept=".txt,.md,.pdf" className="hidden"
+        ref={input} type="file" multiple accept={library.formats.accept} className="hidden"
         onChange={(e) => {
-          library.queue.add(Array.from(e.target.files || []), library.keywordOnly)
+          library.addFiles(Array.from(e.target.files || []))
           e.target.value = ''
         }}
       />
