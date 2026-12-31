@@ -194,7 +194,7 @@ def verify_review_mobile(tab, base, register, embed, capture):
         expect(review.get_by_label("仅关键词", exact=True)).to_be_checked()
         long_name = "追加校对记录" * 12 + ".md"
         files = [file(f"工作周报-{i}.md", f"第 {i} 周例行校对，周五完成。") for i in range(8)]
-        files.append(file(long_name, "样本编号" + "W87" * 500))
+        files.append(file(long_name, ("样本编号" + "W87" * 500).encode("utf-32")))
         select_files(tab, review, files)
         status = review.get_by_role("status")
         submit = review.get_by_role("button", name="确认导入")
@@ -202,6 +202,7 @@ def verify_review_mobile(tab, base, register, embed, capture):
         review.get_by_title("下一页文件").tap()
         expect(review.get_by_role("article")).to_have_count(1)
         expect(review).to_contain_text(long_name)
+        expect(review).to_contain_text("UTF-32")
         expect(review).to_contain_text("查看样本 · 3 段")
         review.locator("summary").tap()
         expect(review.get_by_text("片段 1", exact=True)).to_be_in_viewport()

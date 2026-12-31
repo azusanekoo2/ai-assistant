@@ -8,9 +8,20 @@ export async function fetchLibrary(signal) {
   return { documents: data.documents || [], pendingUploads: data.pending_uploads || [] }
 }
 
+// 与服务端使用相同的文件种类。旧服务用 text 解析过的 UTF-16/32 可能含乱码。
+export function uploadKind(name, bytes) {
+  if (/\.pdf$/i.test(name)) return 'pdf'
+  const [a, b, c, d] = new Uint8Array(bytes, 0, Math.min(4, bytes.byteLength))
+  if ((a === 0xff && b === 0xfe && c === 0 && d === 0) ||
+      (a === 0 && b === 0 && c === 0xfe && d === 0xff)) return 'utf32'
+  if ((a === 0xff && b === 0xfe) || (a === 0xfe && b === 0xff)) return 'utf16'
+  return 'text'
+}
+
 async function preflight(file, signal, path) {
   if (!globalThis.crypto?.subtle) return null
   const bytes = await file.arrayBuffer()
+  const kind = uploadKind(file.name, bytes)
   signal.throwIfAborted()
   let digest
   try {
@@ -25,7 +36,7 @@ async function preflight(file, signal, path) {
     const response = await authFetch(`${path}/preflight`, '核对文档失败', {
       method: 'POST', signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ kind: /\.pdf$/i.test(file.name) ? 'pdf' : 'text', size: file.size, sha256 }),
+      body: JSON.stringify({ kind, size: file.size, sha256 }),
     })
     const result = await response.json()
     if (result.status === 'completed') return result.document
@@ -33,6 +44,9 @@ async function preflight(file, signal, path) {
       return { ...result, reused: true, retryAfter: response.headers.get('Retry-After') }
     }
   } catch (err) {
+    if (err.status === 422 && (kind === 'utf16' || kind === 'utf32')) {
+      throw new Error('服务暂未支持该编码。请更新服务或另存为 UTF-8 后上传')
+    }
     if (err.status !== 404 && err.status !== 405) throw err
   }
   return null

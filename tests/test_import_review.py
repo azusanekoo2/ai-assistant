@@ -19,7 +19,7 @@ import upload_index
 from tests.test_document_errors import pdf
 
 
-class ImportReviewTests(unittest.TestCase):
+class ImportReviewFixture(unittest.TestCase):
     def setUp(self):
         root = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.dict(os.environ, {
@@ -64,6 +64,8 @@ class ImportReviewTests(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM document_uploads").fetchone()[0], 0)
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM doc_chunks").fetchone()[0], 0)
 
+
+class ImportReviewTests(ImportReviewFixture):
     def test_file_formats_and_bounded_first_middle_last_without_writes(self):
         self.assertTrue(self.client.get("/api/health").json()["import_review"])
         for raw, name, encoding in (

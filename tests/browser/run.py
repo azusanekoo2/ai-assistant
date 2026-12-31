@@ -27,6 +27,7 @@ from tests.browser.anchors import verify_anchors
 from tests.browser.bookmarks import verify_bookmark_errors, verify_bookmarks
 from tests.browser.comparison import verify_comparison
 from tests.browser.duplicates import verify_duplicates
+from tests.browser.encoding import verify_text_encodings
 from tests.browser.focus import verify_focus
 from tests.browser.markdown import verify_images
 from tests.browser.rebuild import verify_rebuild
@@ -321,6 +322,8 @@ def main():
             verify_recovery(tab, other, embed, capture)
             verify_keyword(tab, embed, capture)
             verify_semantic(tab, embed, capture)
+            with isolated("encoding") as page:
+                verify_text_encodings(page, base, register, embed, capture)
             with isolated("import-review") as page:
                 verify_import_review(page, base, register, embed, capture)
             with isolated("import-guards") as page:

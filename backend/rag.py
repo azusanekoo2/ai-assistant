@@ -27,6 +27,7 @@ import retrieval
 import semantic_index
 from retrieval import RRF_K, rank_chunks_hybrid, tokenize as _tokenize_for_keyword
 import upload_index
+import text_decoding
 from vector_data import InvalidEmbedding, StagedVectors, checked_vector
 
 ALLOWED_EXTENSIONS = {".txt", ".md", ".pdf"}
@@ -110,13 +111,10 @@ def extract_with_format(filename: str, raw_bytes: bytes) -> tuple[str, str]:
         raise DocumentError("文件大小超过 10 MB 上限，请拆分后上传")
 
     if ext in {".txt", ".md"}:
-        # 优先按 UTF-8（自动去除 Windows BOM 头）解码，失败则兜底中文常见的 GB18030
         try:
-            text = raw_bytes.decode("utf-8-sig")
-            encoding = "UTF-8 BOM" if raw_bytes.startswith(b"\xef\xbb\xbf") else "UTF-8"
+            text, encoding = text_decoding.decode(raw_bytes)
         except UnicodeDecodeError:
-            text = raw_bytes.decode("gb18030", errors="replace")
-            encoding = "GB18030"
+            raise DocumentError("UTF-16 或 UTF-32 文件不完整或编码有误，请检查后重新导出") from None
     else:
         text = _pdf_text(raw_bytes)
         encoding = "PDF"
@@ -258,7 +256,8 @@ def _prepare_upload(user_id, filename, raw_bytes, keyword_only=False):
 def index_for_file(user_id, filename, raw_bytes, chunks, keyword_only):
     """只计算去重和配置标识，不在此处认领任务或请求模型。"""
     _, endpoint, model = get_embedding_config()
-    kind = "pdf" if Path(filename).suffix.lower() == ".pdf" else "text"
+    # 修正宽字符文件的解码后使用单独的原文件预检键，不会命中旧版误读的数据。
+    kind = "pdf" if Path(filename).suffix.lower() == ".pdf" else text_decoding.detect(raw_bytes)[0]
     parts = (user_id, endpoint, model, kind, len(raw_bytes), hashlib.sha256(raw_bytes).hexdigest())
     file_key = upload_index.source_key(*parts, keyword_only=True)
     key = file_key if keyword_only else upload_index.source_key(*parts)
