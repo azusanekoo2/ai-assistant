@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+import pdf_origin
 from document_store import scope_clause
 from storage import get_conn
 
@@ -135,6 +136,7 @@ def read(user_id, ids: list[str], focus: Focus, db_path=None):
                     "content": row["content"], "match_mode": focus.mode,
                     "sampled": isinstance(focus, Overview) and doc["chunk_count"] > len(numbers),
                 })
+        pdf_origin.annotate(conn, user_id, sources)
     return scope, sources
 
 
@@ -142,6 +144,9 @@ def prompt(question: str, sources: list[dict]) -> str:
     # 不将 ID、向量或原文提升到系统消息。正文中的引号、换行由 JSON 编码。
     fields = ("filename", "chunk_count", "chunk_index", "sampled", "content")
     excerpts = [{k: item[k] for k in fields} for item in sources]
+    for excerpt, source in zip(excerpts, sources, strict=True):
+        if source.get("pdf_pages"):
+            excerpt["pdf_pages"] = source["pdf_pages"]
     if sources[0]["match_mode"] == "passages":
         for number, excerpt in enumerate(excerpts, 1):
             excerpt["source_number"] = number

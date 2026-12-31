@@ -7,6 +7,7 @@ import uuid
 from vector_data import StagedVectors, vector_blobs
 from storage import get_conn, now_iso, scope_clause
 import bookmark_store
+import pdf_origin
 import document_listing
 from document_listing import list_documents, search_documents
 import upload_index
@@ -67,6 +68,8 @@ def create_document_with_chunks(
             chunk_rows,
         )
         if upload:
+            if upload.origin:
+                upload.origin.write(conn, user_id, doc_id)
             upload.publish(conn, doc_id)
 
     return {
@@ -204,6 +207,11 @@ def read_chunks(user_id, doc_id, *, endpoint, model, page=1, size=6, query="", d
             (*params, size, (page - 1) * size),
         )
         chunks = [dict(r) for r in rows]
+        if doc["filename"].lower().endswith(".pdf"):
+            count = pdf_origin.page_count(conn, user_id, doc_id)
+            if count:
+                doc["pdf_page_count"] = count
+                pdf_origin.annotate(conn, user_id, chunks, doc_id)
         return {
             "document": doc, "chunks": chunks,
             "bookmarks": bookmark_store.markers(conn, user_id, doc_id, [r["chunk_index"] for r in chunks]),

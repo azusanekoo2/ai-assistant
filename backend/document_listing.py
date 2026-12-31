@@ -1,6 +1,7 @@
 """按资料归属和稳定游标查询最近上传、文件类型、索引、收藏及字面搜索。"""
 
 from storage import get_conn, scope_clause
+import pdf_origin
 import upload_index
 
 PAGE_SIZE = 40
@@ -68,7 +69,10 @@ def read(conn, user_id, *, document_ids=None, limit=None, offset=0, cursor=None,
             tail += " OFFSET ?"
             params.append(offset)
     sql = "SELECT " + fields + " FROM documents d" + join + where + tail
-    return [_document(row, term) for row in conn.execute(sql, params)]
+    records = [_document(row, term) for row in conn.execute(sql, params)]
+    if term and search_in != "filename":
+        pdf_origin.annotate(conn, user_id, records)
+    return records
 
 
 def list_documents(user_id, db_path=None, *, document_ids=None):
@@ -81,6 +85,7 @@ def search_documents(user_id, query, *, limit=PAGE_SIZE, offset=0, db_path=None)
     if not query.strip():
         return {"documents": [], "has_more": False}
     with get_conn(db_path) as conn:
+        conn.execute("BEGIN")
         rows = read(conn, user_id, query=query, limit=limit + 1, offset=offset)
     return {"documents": rows[:limit], "has_more": len(rows) > limit}
 
@@ -112,4 +117,5 @@ def first_page(user_id, limit=PAGE_SIZE, db_path=None):
 
 def page(user_id, *, limit=PAGE_SIZE, db_path=None, **options):
     with get_conn(db_path) as conn:
+        conn.execute("BEGIN")
         return _page(conn, user_id, limit, **options)

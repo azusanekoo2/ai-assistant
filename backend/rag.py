@@ -13,7 +13,6 @@ import hashlib
 import io
 import logging
 import os
-import re
 from pathlib import Path
 
 import numpy as np
@@ -21,7 +20,9 @@ from openai import AsyncOpenAI, OpenAIError
 from pypdf import PdfReader
 from pypdf.errors import FileNotDecryptedError
 
+from chunking import CHUNK_OVERLAP, CHUNK_SIZE, split_pages, split_text
 import db
+import pdf_origin
 import document_store
 import retrieval
 import semantic_index
@@ -33,8 +34,6 @@ from vector_data import InvalidEmbedding, StagedVectors, checked_vector
 ALLOWED_EXTENSIONS = {".txt", ".md", ".pdf"}
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 单文件上限 10 MiB
 MAX_PDF_CHARS = MAX_FILE_SIZE  # 防止压缩后的 PDF 产生远超同等纯文本的索引任务
-CHUNK_SIZE = 500
-CHUNK_OVERLAP = 80
 EMBED_BATCH_SIZE = 32  # 单次向量化请求最大条数，防止长文档超限
 
 
@@ -69,21 +68,22 @@ class EmbeddingNotConfigured(RuntimeError):
         super().__init__("尚未配置有效的 EMBEDDING_API_KEY，请先配置向量模型密钥。")
 
 
-def _pdf_text(raw_bytes):
+def _pdf_pages(raw_bytes):
     if b"%PDF-" not in raw_bytes:
         raise DocumentError("无法识别 PDF 格式，请检查文件类型或重新导出")
     try:
         reader = PdfReader(io.BytesIO(raw_bytes))
         pages = []
         total = 0
-        for page in reader.pages:
+        page_count = 0
+        for page_count, page in enumerate(reader.pages, 1):
             page_text = (page.extract_text() or "").strip()
             if page_text:
                 total += len(page_text) + (2 if pages else 0)
                 if total > MAX_PDF_CHARS:
                     raise DocumentError("PDF 提取的文字过多，请拆分后分次上传")
-                pages.append(page_text)
-        return "\n\n".join(pages)
+                pages.append((page_count, page_text))
+        return page_count, pages
     except DocumentError:
         raise
     except FileNotDecryptedError:
@@ -99,7 +99,13 @@ def extract_text(filename: str, raw_bytes: bytes) -> str:
 
 
 def extract_with_format(filename: str, raw_bytes: bytes) -> tuple[str, str]:
-    """导入前检查与正式切片共用同一解析器，同时给出解码方式。"""
+    text, encoding, _, _ = _extract(filename, raw_bytes)
+    return text, encoding
+
+
+def _extract(filename, raw_bytes):
+    """检查与导入共用解析器，只读取一次原文。空白页也计入 PDF 物理页号。"""
+    pages, page_count = None, 0
     ext = Path(filename).suffix.lower()
     if ext not in ALLOWED_EXTENSIONS:
         raise DocumentError("暂不支持此格式，仅支持 .txt、.md、.pdf 文件")
@@ -116,89 +122,22 @@ def extract_with_format(filename: str, raw_bytes: bytes) -> tuple[str, str]:
         except UnicodeDecodeError:
             raise DocumentError("UTF-16 或 UTF-32 文件不完整或编码有误，请检查后重新导出") from None
     else:
-        text = _pdf_text(raw_bytes)
+        page_count, pages = _pdf_pages(raw_bytes)
+        text = "\n\n".join(content for _, content in pages)
         encoding = "PDF"
 
     text = text.strip()
     if not text:
         raise DocumentError("未能从文件中提取到文字（如果是 PDF，可能是纯图片扫描件）")
-    return text, encoding
+    return text, encoding, page_count, pages
 
 
-# ==================== 第 2 步：带重叠的智能切块 ====================
-
-
-def _parts(text, separator):
-    """逐段迭代，保留 re.split 后逐项 strip 并忽略空串的行为。"""
-    start = 0
-    for match in re.finditer(separator, text):
-        part = text[start:match.start()].strip()
-        if part:
-            yield part
-        start = match.end()
-    part = text[start:].strip()
-    if part:
-        yield part
-
-
-def _split_long_piece(piece: str, chunk_size: int, overlap: int):
-    for sent in _parts(piece, r"(?<=[。！？!?\n])"):
-        if len(sent) <= chunk_size:
-            yield sent
-            continue
-        # 无标点超长串（如代码、日志）按固定步长滑动，末尾只取一次。
-        for start in range(0, len(sent), chunk_size - overlap):
-            part = sent[start:start + chunk_size].strip()
-            if part:
-                yield part
-            if start + chunk_size >= len(sent):
-                break
-
-
-def _units(text, chunk_size, overlap):
-    for para in _parts(text, r"\n{2,}"):
-        if len(para) <= chunk_size:
-            yield para, "\n\n"
-            continue
-        for idx, piece in enumerate(_split_long_piece(para, chunk_size, overlap)):
-            yield piece, "\n\n" if idx == 0 else ""
-
-
-def split_text(
-    text: str,
-    chunk_size: int = CHUNK_SIZE,
-    overlap: int = CHUNK_OVERLAP,
-) -> list[str]:
-    """将长文档切分为约 chunk_size 字的小块，并在相邻块之间保留 overlap 字重叠。"""
-    if overlap >= chunk_size:
-        raise ValueError("overlap 必须小于 chunk_size")
-
-    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
-    # 按需读取段落和句子，避免大量短句文件的中间列表占用数百 MiB。
-    chunks: list[str] = []
-    current = ""
-
-    for unit, sep in _units(normalized, chunk_size, overlap):
-        if not current:
-            current = unit
-            continue
-
-        candidate = f"{current}{sep}{unit}"
-        if len(candidate) <= chunk_size:
-            current = candidate
-        else:
-            chunks.append(current)
-            # 从上一块末尾摘出 overlap 字作为“上下文桥梁”，防止语义在切缝处断裂
-            tail = current[-overlap:].strip() if overlap > 0 else ""
-            if tail and len(tail) + len(unit) + 1 <= chunk_size:
-                current = f"{tail}\n{unit}"
-            else:
-                current = unit
-
-    if current:
-        chunks.append(current)
-
-    return chunks
+def parse_file(filename, raw_bytes):
+    text, encoding, count, pages = _extract(filename, raw_bytes)
+    if pages:
+        chunks, locations = split_pages(pages)
+        return text, encoding, chunks, pdf_origin.Origin(count, locations)
+    return text, encoding, split_text(text), None
 
 
 # ==================== 第 3 步：调用 Embedding API 向量化 ====================
@@ -249,11 +188,11 @@ WAIT_SECONDS = 15
 
 
 def _prepare_upload(user_id, filename, raw_bytes, keyword_only=False):
-    chunks = split_text(extract_text(filename, raw_bytes))
-    return chunks, index_for_file(user_id, filename, raw_bytes, chunks, keyword_only)
+    _, _, chunks, origin = parse_file(filename, raw_bytes)
+    return chunks, index_for_file(user_id, filename, raw_bytes, chunks, keyword_only, origin=origin)
 
 
-def index_for_file(user_id, filename, raw_bytes, chunks, keyword_only):
+def index_for_file(user_id, filename, raw_bytes, chunks, keyword_only, *, origin=None):
     """只计算去重和配置标识，不在此处认领任务或请求模型。"""
     _, endpoint, model = get_embedding_config()
     # 修正宽字符文件的解码后使用单独的原文件预检键，不会命中旧版误读的数据。
@@ -262,7 +201,8 @@ def index_for_file(user_id, filename, raw_bytes, chunks, keyword_only):
     file_key = upload_index.source_key(*parts, keyword_only=True)
     key = file_key if keyword_only else upload_index.source_key(*parts)
     return upload_index.Upload.prepare(
-        user_id, chunks, endpoint, model, filename=filename, source=key, file_key=file_key, keyword_only=keyword_only,
+        user_id, chunks, endpoint, model, filename=filename, source=key, file_key=file_key,
+        keyword_only=keyword_only, origin=origin,
     )
 
 

@@ -16,6 +16,7 @@ from document_focus import DocumentIds, Passages
 import document_groups
 import library_api
 import document_store
+import pdf_origin
 import rag
 import retrieval
 import semantic_index
@@ -305,6 +306,17 @@ def _read_chunks(user_id, doc_id, page, size, query):
         result["semantic_rebuild" if replace else "semantic_upgrade"] = semantic_index.plan(
             user_id, doc, endpoint, model, rag.EMBED_BATCH_SIZE, replace_existing=replace,
         )
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/api/documents/{doc_id}/pdf-pages/{page}", summary="按 PDF 物理页号定位本人的原文片段")
+def locate_pdf_page(doc_id: str, page: int, current_user: dict = Depends(auth.get_current_user)):
+    try:
+        result = pdf_origin.locate(current_user["id"], doc_id, page)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    if result is None:
+        raise HTTPException(status_code=404, detail="文档不存在或没有对应页码信息")
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 

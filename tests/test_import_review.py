@@ -83,7 +83,8 @@ class ImportReviewTests(ImportReviewFixture):
             self.assertEqual(result["index_characters"], sum(map(len, chunks)))
             self.assertEqual(result["chunk_count"], n)
             self.assertEqual(result["samples"], [
-                {"chunk_index": i + 1, "content": chunks[i]} for i in sorted({0, (n - 1) // 2, n - 1})
+                {"chunk_index": i + 1, "content": chunks[i], **({"pdf_pages": [1, 3]} if encoding == "PDF" else {})}
+                for i in sorted({0, (n - 1) // 2, n - 1})
             ])
             self.assertFalse(result["warnings"])
             for mode in ("hybrid", "keyword"):

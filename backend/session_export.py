@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 
 from starlette.responses import StreamingResponse
 
+import pdf_origin
 from session_store import export_snapshot
 
 SPOOL_LIMIT = 2 * 1024 * 1024
@@ -60,6 +61,8 @@ def _sources(records):
             entry = {"type": "doc", "filename": _text(record.get("filename"))}
             if _number(record.get("chunk_index")):
                 entry["chunk_index"] = record["chunk_index"]
+                if pdf_origin.valid_pages(record.get("pdf_pages")):
+                    entry["pdf_pages"] = record["pdf_pages"]
             if record.get("match_mode") == "passages":
                 entry["source_number"] = len(result) + 1
             if record.get("sampled") is True:
@@ -93,6 +96,8 @@ def _label(item):
         label = f"选段 {item['source_number']} · {label}"
     if "chunk_index" in item:
         label += f" · 片段 {item['chunk_index']}"
+    if "pdf_pages" in item:
+        label += " · " + pdf_origin.page_label(item["pdf_pages"])
     if "chunk_indices" in item:
         label += " · 片段 " + "、".join(str(n) for n in item["chunk_indices"])
     if item.get("overview"):

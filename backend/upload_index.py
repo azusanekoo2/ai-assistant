@@ -8,6 +8,8 @@ import sqlite3
 import time
 import uuid
 
+from pdf_origin import Origin
+
 LEASE_SECONDS = 120
 RETRY_SECONDS = 5
 # 每份资料额外保留的文件摘要上限。原始预检键单独存放，不受淘汰影响。
@@ -241,17 +243,18 @@ class Upload:
     # 中性摘要也绑定账号与解析器，切换向量服务后可重算预检键，不保存原始文件。
     file_key: str | None = None
     previous_index: tuple[str, int] | None = None
+    origin: Origin | None = None
 
     @classmethod
     def prepare(cls, user_id, chunks, endpoint, model, *, filename=None, source=None, keyword_only=False,
-                upgrade_id=None, file_key=None, previous_index=None):
+                upgrade_id=None, file_key=None, previous_index=None, origin=None):
         # 按实际发给模型的有序切片计算，保留切片边界，排除文件名和密钥。
         digest = (content_fingerprint(chunks) if keyword_only
                   else fingerprint(endpoint, model, chunks))
         space = None if keyword_only else space_id(endpoint, model)
         return cls(user_id, digest, uuid.uuid4().hex, space, len(chunks),
                    filename=filename, source=source, upgrade_id=upgrade_id,
-                   file_key=file_key, previous_index=previous_index)
+                   file_key=file_key, previous_index=previous_index, origin=origin)
 
     @property
     def key(self):

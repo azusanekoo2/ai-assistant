@@ -4,6 +4,7 @@ import asyncio
 import json
 
 import db
+import pdf_origin
 import rag
 import web_tools
 
@@ -193,8 +194,10 @@ async def execute_agent_tool(
             enriched_hits.append({"type": "doc", **hit})
             match = (f"关键词分 {hit['keyword_score']:.2f}" if hit.get("match_mode") == "keyword"
                      else f"语义相似度 {hit['vector_score']:.2f}, 关键词分 {hit['keyword_score']:.2f}")
+            pages = pdf_origin.page_label(hit.get("pdf_pages"))
+            source_pages = f"{pages} " if pages else ""
             formatted.append(
-                f"[{idx}] 来源：{hit['filename']} #片段{hit['chunk_index']} "
+                f"[{idx}] 来源：{hit['filename']} #片段{hit['chunk_index']} {source_pages}"
                 f"({match})\n"
                 f"{hit['content']}"
             )

@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 import hashlib
 from itertools import chain, zip_longest
 
+import pdf_origin
 from document_store import verified_text
 from storage import get_conn
 
@@ -104,7 +105,9 @@ def _snippets(conn, user_id, doc_id, indices):
            WHERE d.user_id = ? AND d.id = ? AND c.chunk_index IN (""" + placeholders + ")",
         (user_id, doc_id, *indices),
     )
-    return {row["chunk_index"]: dict(row) for row in rows}
+    items = {row["chunk_index"]: dict(row) for row in rows}
+    pdf_origin.annotate(conn, user_id, items.values(), doc_id)
+    return items
 
 
 def compare(user_id, left_id, right_id, *, offset=0, limit=6, include_equal=False, db_path=None):

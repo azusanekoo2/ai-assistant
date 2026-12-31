@@ -6,6 +6,7 @@ import re
 
 import numpy as np
 
+import pdf_origin
 from document_store import scope_clause
 from storage import get_conn
 
@@ -207,4 +208,5 @@ def search(user_id, query, query_vector, space, model, top_k, db_path=None, docu
         sources = {row["id"]: dict(row) for row in rows}
         for source in sources.values():
             source.pop("id")
+        pdf_origin.annotate(conn, user_id, sources.values())
         return [{**sources[key], **metrics} for key, metrics in hits]

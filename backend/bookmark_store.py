@@ -3,6 +3,7 @@
 import unicodedata
 import uuid
 
+import pdf_origin
 from storage import get_conn, now_iso, scope_clause
 
 NOTE_LIMIT = 2000
@@ -92,11 +93,13 @@ def _locate(conn, user_id, doc_id, index):
         raise BookmarkConflict("原文片段编号重复，请先核对资料")
     item = dict(rows[0])
     key = item.pop("chunk_id")
+    pdf_origin.annotate(conn, user_id, [item])
     return key, item
 
 
 def locate(user_id, doc_id, index, db_path=None):
     with get_conn(db_path) as conn:
+        conn.execute("BEGIN")
         return _locate(conn, user_id, doc_id, index)[1]
 
 
@@ -129,6 +132,7 @@ def search(user_id, *, query="", document_ids=None, only_notes=False, offset=0, 
             _SELECT + where + " ORDER BY b.updated_at DESC, b.id DESC LIMIT ? OFFSET ?", (*params, limit, offset),
         )
         items = [dict(row) for row in rows]
+        pdf_origin.annotate(conn, user_id, items)
         return {"bookmarks": items, "total": total, "offset": offset, "has_more": offset + len(items) < total}
 
 
@@ -162,7 +166,9 @@ def _current(conn, user_id, uid, revision):
         raise BookmarkMissing
     if row["revision"] != revision:
         raise BookmarkConflict("这条收藏已更新，请核对最新备注")
-    return dict(row)
+    item = dict(row)
+    pdf_origin.annotate(conn, user_id, [item])
+    return item
 
 
 def update(user_id, uid, revision, note, db_path=None):

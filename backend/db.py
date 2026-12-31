@@ -16,6 +16,7 @@ from storage import DEFAULT_DB_PATH, get_conn, get_db_path, now_iso as _now_iso
 import bookmark_store
 import document_groups
 import upload_index
+import pdf_origin
 
 
 def _table_columns(conn: sqlite3.Connection, table_name: str) -> set[str]:
@@ -157,6 +158,7 @@ def init_db(db_path: Path | None = None) -> None:
         )
         upload_index.initialize(conn)
         bookmark_store.initialize(conn)
+        pdf_origin.initialize(conn)
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_chunks_doc_position ON doc_chunks(doc_id, chunk_index)"
         )
