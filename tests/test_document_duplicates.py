@@ -130,3 +130,57 @@ class DuplicateTests(unittest.TestCase):
         with patch.object(upload_index, "content_fingerprint", side_effect=during_scan):
             self.assertEqual(self.scan()["groups"], [[b, a]])
         self.assertEqual(self.scan()["groups"], [[inserted[0], b, a]])
+
+    def test_short_documents_count_extra_rows_and_repeated_positions_without_rereading_content(self):
+        full = []
+        for n in (1, 2):
+            text = ["手册", "另一段"][:n]
+            original = self.doc(text)
+            extra = self.doc(text)
+            repeated = self.doc(text)
+            copy = self.doc(text)
+            with db.get_conn() as conn:
+                for key, index in ((extra, n + 1), (repeated, 1)):
+                    conn.execute("""INSERT INTO doc_chunks(doc_id,chunk_index,content,embedding)
+                                    SELECT id, ?, '手册', X'' FROM documents WHERE id=? AND user_id=?""",
+                                 (index, key, self.alice))
+            full.insert(0, [copy, original])
+        with patch.object(document_store, "_verified_digests", side_effect=AssertionError("unexpected scan")):
+            self.assertEqual(self.scan(), {"groups": full, "skipped": 4})
+
+    def test_batched_scan_across_boundaries_preserves_group_order_and_reads_no_vectors(self):
+        from contextlib import nullcontext
+
+        keys = [f"key{i:07d}" for i in range(411)]
+        with db.get_conn() as conn:
+            conn.executemany(
+                """INSERT INTO documents(id, user_id, filename, file_size, chunk_count, embedding_model, created_at)
+                   VALUES (?, ?, 'copy.md', 3, 3, 'legacy', '2026-01-01')""", ((key, self.alice) for key in keys),
+            )
+            conn.executemany(
+                "INSERT INTO doc_chunks(doc_id,chunk_index,content,embedding) VALUES (?,?,?,X'01')",
+                ((key, j, text) for i, key in enumerate(keys)
+                 for j, text in enumerate(["第一页", f"内容 {i % 3}", "末页"], 1)),
+            )
+        foreign = self.doc(["第一页", "内容 2", "末页"], owner=self.bob)
+        statements = []
+        with db.get_conn() as conn, patch.object(document_store, "get_conn", return_value=nullcontext(conn)):
+            conn.set_trace_callback(statements.append)
+            scanned = document_store.duplicate_groups(self.alice)
+        queries = [q for q in statements if q.lstrip().upper().startswith("SELECT")]
+        self.assertEqual(len(queries), 4)
+        self.assertTrue(all("user_id" in q and "embedding" not in q for q in queries))
+        self.assertEqual(scanned, {"groups": [keys[i::3][::-1] for i in (2, 1, 0)], "skipped": 0})
+        with_details = document_store.duplicate_groups(self.alice, details=True)
+        self.assertEqual(with_details["groups"], scanned["groups"])
+        self.assertNotIn(foreign, str(with_details))
+        self.assertEqual({d["id"] for d in with_details["documents"]}, set(keys))
+
+    def test_corrupted_middle_or_tail_after_last_skips_only_affected_candidates(self):
+        ids = [self.doc(["封面", "正文", "封底"]) for _ in range(6)]
+        with db.get_conn() as conn:
+            for key, pos in zip(ids, (0, 2, 3, 4)):
+                conn.execute("""INSERT INTO doc_chunks(doc_id,chunk_index,content,embedding)
+                                SELECT id, ?, '正文', X'' FROM documents WHERE id=? AND user_id=?""",
+                             (pos, key, self.alice))
+        self.assertEqual(self.scan(), {"groups": [[ids[5], ids[4]]], "skipped": 4})

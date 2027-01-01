@@ -1,6 +1,6 @@
 """只在指定账号范围内存取知识库文档与切片。"""
 
-from itertools import repeat
+from itertools import groupby, islice, repeat
 from pathlib import Path
 import uuid
 
@@ -246,44 +246,60 @@ def has_documents(user_id, db_path=None):
         return bool(conn.execute("SELECT 1 FROM documents WHERE user_id = ? LIMIT 1", (user_id,)).fetchone())
 
 
+def _duplicate_candidates(conn, user_id):
+    # 每份文档返回一行。借助 (doc_id, chunk_index) 索引取首尾和编号出现次数。
+    # 沿用原文顺序比较，重复编号和缺失编号均不得通过。
+    candidates = conn.execute(
+        """SELECT d.id, d.chunk_count,
+                  (SELECT c.content FROM doc_chunks c WHERE c.doc_id = d.id AND c.chunk_index = 1),
+                  CASE WHEN d.chunk_count > 1 THEN (
+                      SELECT c.content FROM doc_chunks c WHERE c.doc_id = d.id AND c.chunk_index = d.chunk_count
+                  ) END,
+                  (SELECT count(*) FROM doc_chunks c WHERE c.doc_id = d.id AND c.chunk_index IN (1, d.chunk_count)),
+                  CASE WHEN d.chunk_count <= 2 THEN (
+                      SELECT count(*) FROM doc_chunks c WHERE c.doc_id = d.id
+                  ) END
+           FROM documents d
+           WHERE d.user_id = ? AND d.chunk_count IN (
+               SELECT chunk_count FROM documents WHERE user_id = ? AND chunk_count > 0
+               GROUP BY chunk_count HAVING count(*) > 1
+           )
+           ORDER BY d.created_at DESC, d.id DESC""",
+        (user_id, user_id),
+    )
+    possible = {}
+    skipped = 0
+    for key, count, first, last, ends, actual in candidates:
+        if first is None or (count > 1 and last is None) or ends != min(count, 2):
+            skipped += 1
+            continue
+        signature = upload_index.content_fingerprint((first,) if count == 1 else (first, last))
+        # 一、二段文档已读完全部内容。额外行不应误判为相同，保留占位以沿用旧的跳过统计。
+        candidate = key if count > 2 or actual == count else None
+        possible.setdefault((count, signature), []).append(candidate)
+    return possible, skipped
+
+
 def duplicate_groups(user_id: str, db_path: Path | None = None, *, details=False) -> dict:
     """显式检查本账号中已有的相同正文。只读操作，跳过不同片段数或不同首尾的候选。"""
     with get_conn(db_path) as conn:
         conn.execute("BEGIN")
-        candidates = conn.execute(
-            """SELECT d.id, d.chunk_count FROM documents d WHERE d.user_id = ?
-               AND d.chunk_count IN (
-                   SELECT chunk_count FROM documents WHERE user_id = ? AND chunk_count > 0
-                   GROUP BY chunk_count HAVING count(*) > 1
-               )
-               ORDER BY d.created_at DESC, d.id DESC""",
-            (user_id, user_id),
-        )
-        # 只保留文档编号与摘要，不将原文和向量缓存在 Python 列表中。
-        possible = {}
-        skipped = 0
-        for key, count in candidates:
-            ends = conn.execute(
-                """SELECT c.chunk_index, c.content FROM doc_chunks c JOIN documents d ON d.id = c.doc_id
-                   WHERE d.user_id = ? AND d.id = ? AND c.chunk_index IN (1, ?)
-                   ORDER BY c.chunk_index LIMIT 3""", (user_id, key, count),
-            ).fetchall()
-            if [r[0] for r in ends] != ([1] if count == 1 else [1, count]):
-                skipped += 1
-                continue
-            signature = upload_index.content_fingerprint(r[1] for r in ends)
-            possible.setdefault((count, signature), []).append(key)
+        possible, skipped = _duplicate_candidates(conn, user_id)
         matches = {}
-        for (count, _), keys in possible.items():
-            if len(keys) < 2:
-                continue
-            for key in keys:
-                try:
-                    digest = upload_index.content_fingerprint(verified_text(conn, user_id, key, count))
-                except ValueError:
+        # 按候选组及文档原顺序回填结果，避免 SQL 分批或按主键读取改变同组显示顺序。
+        trials = (
+            (key, count, sig) for (count, sig), keys in possible.items()
+            if len(keys) > 1 for key in keys
+        )
+        while batch := list(islice(trials, 200)):
+            counts = {key: count for key, count, _ in batch if count > 2}
+            verified = _verified_digests(conn, user_id, counts) if counts else {}
+            for key, count, signature in batch:
+                digest = signature if count <= 2 else verified.get(key)
+                if key is None or digest is None:
                     skipped += 1
-                    continue
-                matches.setdefault(digest, []).append(key)
+                else:
+                    matches.setdefault(digest, []).append(key)
         groups = [ids for ids in matches.values() if len(ids) > 1]
         result = {"groups": groups, "skipped": skipped}
         if details:
@@ -296,6 +312,23 @@ def duplicate_groups(user_id: str, db_path: Path | None = None, *, details=False
         return result
 
 
+def _verified_digests(conn, user_id, counts):
+    """同一快照中批量复核有相同首尾的长文档。按切片索引顺序读，不读取向量。"""
+    slots = ",".join("?" for _ in counts)
+    rows = conn.execute(
+        f"""SELECT c.chunk_index, c.content, c.doc_id FROM doc_chunks c
+            WHERE c.doc_id IN (SELECT id FROM documents WHERE user_id = ? AND id IN ({slots}))
+            ORDER BY c.doc_id, c.chunk_index""", (user_id, *counts),
+    )
+    verified = {}
+    for key, parts in groupby(rows, key=lambda r: r[2]):
+        try:
+            verified[key] = upload_index.content_fingerprint(_in_order(parts, counts[key]))
+        except ValueError:
+            continue
+    return verified
+
+
 def verified_text(conn, user_id, doc_id, count):
     """旧库可能有不连续或重复的编号。只对连续且完整的原文分组。"""
     rows = conn.execute(
@@ -303,10 +336,14 @@ def verified_text(conn, user_id, doc_id, count):
            WHERE d.user_id = ? AND d.id = ? ORDER BY c.chunk_index LIMIT ?""",
         (user_id, doc_id, count + 1),
     )
+    yield from _in_order(rows, count)
+
+
+def _in_order(rows, count):
     seen = 0
-    for seen, (index, text) in enumerate(rows, 1):
-        if seen != index:
+    for seen, row in enumerate(rows, 1):
+        if seen > count or seen != row[0]:
             raise ValueError("原文片段序号异常，已停止操作")
-        yield text
+        yield row[1]
     if not seen or seen != count:
         raise ValueError("原文片段数量有变化，请刷新资料")
