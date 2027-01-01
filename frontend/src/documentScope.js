@@ -1,5 +1,31 @@
 import { positionsFromScope } from './passageSelection.js'
 
+export function lastTarget(messages) {
+  const prompt = messages.findLast((message) => message.role === 'user')
+  return {
+    selected: prompt?.document_scope || [],
+    libraryOnly: prompt?.trace?.library_only === true,
+  }
+}
+
+// 工具范围只约束可用能力，不能保证模型本轮实际检索过正文。
+export function libraryEvidence({ trace, sources, streaming, finishStatus }) {
+  if (trace?.library_only !== true || streaming || finishStatus || trace.finish_status || sources?.length) return ''
+  const tools = (trace.steps || []).filter((step) => step.kind === 'tool')
+  if (!tools.length) return '本轮未调用资料工具，请核对回答依据。'
+  if (tools.some((step) => step.name === 'search_documents')) {
+    return '本轮检索未返回原文片段，请核对回答依据。'
+  }
+  return '本轮仅查询了资料目录，未检索正文。'
+}
+
+export function libraryWarning(enabled, total, scope) {
+  if (!enabled) return '当前服务不支持全库问答，请刷新或清除资料范围'
+  if (scope.length) return '资料范围不一致，请重新选择'
+  if (!total) return '资料库为空，请添加资料或清除范围'
+  return ''
+}
+
 // 草稿和历史只保存当时选中的资料及阅读方式。重命名或原位升级后使用最新的元数据。
 export function currentScope(selected, documents) {
   return selected.map((d) => {

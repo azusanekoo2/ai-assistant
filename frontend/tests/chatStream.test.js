@@ -108,3 +108,19 @@ test('batched tokens keep order and flush the final partial text on stop', () =>
   assert.equal(emitted.length, 2)
   assert.equal(emitted[1], '尾段')
 })
+
+test('全库问答只提交到独立路径，禁止重定向、冲突范围和失败后改用普通对话', async () => {
+  setStoredToken('owner')
+  const calls = []
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, body: JSON.parse(options.body), redirect: options.redirect })
+    return Response.json({ detail: '旧服务' }, { status: 404 })
+  }
+  const request = { message: '全库问题', mode: 'deep', libraryOnly: true, sessionId: 'abc' }
+  await assert.rejects(streamChat({ ...request, documentIds: ['x'] }), /范围不一致/)
+  await assert.rejects(streamChat({ ...request, documentFocus: { mode: 'overview' } }), /范围不一致/)
+  await assert.rejects(streamChat(request), /旧服务/)
+  assert.deepEqual(calls, [{
+    url: '/api/chat/library', redirect: 'error', body: { session_id: 'abc', mode: 'deep', message: '全库问题' },
+  }])
+})

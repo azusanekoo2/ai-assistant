@@ -2,14 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { afterImport, afterRemoval } from './libraryCatalog'
 import useSelectedDocuments from './useSelectedDocuments'
 import { deleteDocument, fetchLibrary, renameDocument } from './api/documents'
-import { currentScope, focusScope } from './documentScope'
+import { currentScope, focusScope, lastTarget, libraryWarning } from './documentScope'
 import { passageRequest, positionsFromScope, validPassageScope } from './passageSelection'
 import { basicFormats, wordFormats } from './documentFormats'
 import { createUploadQueue } from './uploadQueue'
-
-function lastScope(messages) {
-  return messages.findLast((msg) => msg.role === 'user')?.document_scope || []
-}
 
 export default function useDocuments({ catalog: initialCatalog, pendingUploads, messages, identity }, backendInfo) {
   const [preferKeyword, setPreferKeyword] = useState(false)
@@ -22,14 +18,16 @@ export default function useDocuments({ catalog: initialCatalog, pendingUploads, 
   const [refreshing, setRefreshing] = useState(false)
   const [panel, setPanel] = useState(null)
   const [removing, setRemoving] = useState(null)
-  const [selected, setScope] = useState(() => lastScope(messages))
+  const [{ selected, libraryOnly }, setTarget] = useState(() => lastTarget(messages))
+  const setScope = (docs, all = false) => setTarget({ selected: docs, libraryOnly: all })
   const verification = useSelectedDocuments(selected.map((d) => d.id), catalog)
   const scope = currentScope(selected, verification.available)
   const picking = scope.some((d) => d.focus?.mode === 'passages')
   const focus = picking ? passageRequest(positionsFromScope(scope)).document_focus : scope[0]?.focus
   const focusLimit = picking && !backendInfo.passageFocus ? 0 : backendInfo.focusLimit
   const setFocus = (value) => setScope(focusScope(scope, value))
-  const missing = verification.pending || verification.error || scope.some((d) => d.missing) ||
+  const warning = libraryOnly ? libraryWarning(backendInfo.libraryChat, total, scope) : ''
+  const missing = Boolean(warning) || verification.pending || verification.error || scope.some((d) => d.missing) ||
     Boolean(focus && !focusLimit) ||
     (picking && (!validPassageScope(scope, focusLimit) || scope.length > backendInfo.maxSelected))
   const revision = useRef(0)
@@ -127,6 +125,7 @@ export default function useDocuments({ catalog: initialCatalog, pendingUploads, 
     keywordOnly, setPreferKeyword, formats, addFiles: (files) => queue.add(files, keywordOnly, formats),
     reviewPassages: () => { setPanel({ reviewPassages: true }); refresh() },
     panel, open, close: () => setPanel(null), removing, confirmRemoval,
-    scope, missing, focus, setFocus, focusLimit, setScope, restoreScope: (history) => setScope(lastScope(history)),
+    scope, missing, focus, setFocus, focusLimit, setScope, libraryOnly, warning,
+    restoreScope: (history) => setTarget(lastTarget(history)),
   }
 }

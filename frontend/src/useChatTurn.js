@@ -32,7 +32,8 @@ export default function useChatTurn({ history, library, streamRef, mode, onSessi
     history.toBottom()
     setMessages((prev) => [
       ...prev,
-      { id: promptId, role: 'user', content: text, document_scope: library.scope },
+      { id: promptId, role: 'user', content: text, document_scope: library.scope,
+        trace: library.libraryOnly ? { library_only: true } : null },
       { id: replyId, role: 'assistant', content: '', sources: [], streaming: true, promptId },
     ])
     setInput('')
@@ -54,6 +55,7 @@ export default function useChatTurn({ history, library, streamRef, mode, onSessi
         sessionId: history.currentSession?.id,
         message: text,
         mode,
+        libraryOnly: library.libraryOnly,
         documentFocus: library.focus,
         documentIds: library.scope.length ? library.scope.map((d) => d.id) : undefined,
         signal: controller.signal,
@@ -89,7 +91,7 @@ export default function useChatTurn({ history, library, streamRef, mode, onSessi
       } else {
         finishStatus = 'failed'
         errorMessage = err instanceof TypeError ? '网络连接中断，请检查后再试' : err.message
-        if (err.status === 404 && library.scope.length) library.refresh()
+        if ((err.status === 404 && library.scope.length) || (err.status === 409 && library.libraryOnly)) library.refresh()
         if (!accepted) setInput((draft) => draft || text)
       }
     } finally {

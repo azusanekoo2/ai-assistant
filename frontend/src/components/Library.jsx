@@ -52,6 +52,7 @@ function LibraryView({ library, onApply, backendInfo }) {
   const check = useSelectedDocuments(selection, catalog)
   const chosen = selection.map((id) => check.available.find((doc) => doc.id === id)).filter(Boolean)
   const missing = check.pending || check.error || chosen.length !== selection.length
+  const offerLibrary = backendInfo.libraryChat && total > 0 && !selection.length
   const canApply = !missing && chosen.length > 0 && chosen.length <= limit
   const active = lookup.results.find((d) => d.id === target.id) || lookup.results[0]
   const specific = target.id && !term && !review && !normal.filtered
@@ -255,9 +256,16 @@ function LibraryView({ library, onApply, backendInfo }) {
                   <Columns2 className="h-3.5 w-3.5" />对比资料
                 </button>
               )}
-              <p className="mt-1">限定时关闭联网和 MCP</p>
+              <p className="mt-1">{offerLibrary ? '全部资料含筛选外文件' : '限定时关闭联网和 MCP'}</p>
             </div>
-            <button type="button" className={`${primary} shrink-0`} disabled={library.locked || !canApply} onClick={() => onApply(chosen)}>用所选资料提问</button>
+            {offerLibrary ? (
+              <button type="button" className={`${primary} shrink-0`} disabled={library.locked} onClick={() => onApply([], true)}>
+                仅查全部资料
+              </button>
+            ) : (
+              <button type="button" className={`${primary} shrink-0`} disabled={library.locked || !canApply}
+                onClick={() => onApply(chosen)}>用所选资料提问</button>
+            )}
           </footer>
         </PickedBar>
       </div>

@@ -110,6 +110,7 @@ export async function streamChat({
   mode = 'fast',
   documentIds,
   documentFocus,
+  libraryOnly = false,
   onSession,
   onToolEvent,
   onApprovalRequest,
@@ -121,8 +122,14 @@ export async function streamChat({
   signal,
 }) {
   signal = identitySignal(signal)
-  const res = await authFetch('/api/chat', '请求失败', {
+  if (libraryOnly && (documentIds !== undefined || documentFocus !== undefined)) {
+    throw new Error('资料范围不一致，请重新选择')
+  }
+  // 旧服务不支持全库问答时绝不重试普通对话，也不跟随重定向到其他接口。
+  const path = libraryOnly ? '/api/chat/library' : '/api/chat'
+  const res = await authFetch(path, '请求失败', {
     method: 'POST',
+    ...(libraryOnly ? { redirect: 'error' } : {}),
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       session_id: sessionId || null,

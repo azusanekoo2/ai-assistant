@@ -22,6 +22,14 @@ const SAMPLE_PROMPTS = [
   '看看我上传的文档里有哪些内容',
 ]
 
+function suggestions({ libraryOnly, focus, scope }) {
+  if (libraryOnly) return ['我的资料库有多少份资料？列出最近上传的文件', '搜索资料库中的值班要求，并注明出处', '从我的资料中查找设备维护记录']
+  if (focus?.mode === 'chunk') return ['解释这段原文的意思', '列出这一段里的数字和对应要求', '把这段文字改写成更简明的要点']
+  if (focus?.mode === 'passages') return ['逐段列出主要要求和出处', '比较这些选段的共同点和差异', '整理选段里的数字、日期和对应要求']
+  if (scope.length) return ['概括所选资料的要点，注明出处', '整理资料中的数字、日期和对应要求', '列出所选资料涵盖的主题']
+  return SAMPLE_PROMPTS
+}
+
 const EMPTY_USAGE = {
   prompt_tokens: 0,
   completion_tokens: 0,
@@ -88,30 +96,24 @@ export default function Workspace({ initial, backendInfo, handleRefresh, handleL
   const restoreQuestion = (id) => {
     const prompt = messages.find((msg) => msg.role === 'user' && msg.id === id)
     if (!prompt || isStreaming || input) return
-    library.setScope(prompt.document_scope || [])
+    library.restoreScope([prompt])
     setInput(prompt.content)
     requestAnimationFrame(() => editor.current?.focus())
   }
 
-  const applyScope = (docs) => {
-    library.setScope(docs)
+  const applyScope = (docs, libraryOnly = false) => {
+    library.setScope(docs, libraryOnly)
     library.close()
     if (window.innerWidth < 768) setSidebarOpen(false)
     requestAnimationFrame(() => editor.current?.focus())
   }
 
-  const prompts = library.focus?.mode === 'chunk'
-    ? ['解释这段原文的意思', '列出这一段里的数字和对应要求', '把这段文字改写成更简明的要点']
-    : library.focus?.mode === 'passages'
-      ? ['逐段列出主要要求和出处', '比较这些选段的共同点和差异', '整理选段里的数字、日期和对应要求']
-      : library.scope.length
-        ? ['概括所选资料的要点，注明出处', '整理资料中的数字、日期和对应要求', '列出所选资料涵盖的主题']
-        : SAMPLE_PROMPTS
+  const prompts = suggestions(library)
   const suggest = (prompt) => {
-    if (!library.scope.length) return handleSend(prompt)
+    if (!library.scope.length && !library.libraryOnly) return handleSend(prompt)
     if (library.missing || input.trim()) return editor.current?.focus()
     // 概览会把抽取的原文发给对话模型。先展示范围，再由用户检查、编辑和发送。
-    if (!library.focus && library.focusLimit) library.setFocus({ mode: 'overview' })
+    if (!library.libraryOnly && !library.focus && library.focusLimit) library.setFocus({ mode: 'overview' })
     setInput(prompt)
     editor.current?.focus()
   }

@@ -91,7 +91,7 @@ export default function useConversationHistory(initial, library, streamRef, setS
 
   const keepDraft = () => {
     if (state !== 'ready' || targetId) return
-    if (input) drafts.current.set(active.current, { input, scope: library.scope })
+    if (input) drafts.current.set(active.current, { input, scope: library.scope, libraryOnly: library.libraryOnly })
     else drafts.current.delete(active.current)
   }
 
@@ -134,7 +134,7 @@ export default function useConversationHistory(initial, library, streamRef, setS
       setCurrent((prev) => prev?.id === session.id && prev.revision > data.session.revision
         ? prev : data.session)
       setNewer({ cursor: data.after_id, status: 'ready' })
-      if (draft) library.setScope(draft.scope)
+      if (draft) library.setScope(draft.scope, draft.libraryOnly)
       else library.restoreScope(data.messages || [])
       setOlder({ cursor: data.before_id, status: 'ready' })
       setState('ready')
@@ -146,7 +146,7 @@ export default function useConversationHistory(initial, library, streamRef, setS
   const newChat = (options) => {
     switchTo(null, options)
     const draft = drafts.current.get(null)
-    if (draft) library.setScope(draft.scope)
+    if (draft) library.setScope(draft.scope, draft.libraryOnly)
   }
 
   const loadPage = async (direction) => {

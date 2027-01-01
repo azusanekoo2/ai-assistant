@@ -1,5 +1,5 @@
 import { Globe, Search, Wrench } from 'lucide-react'
-import { scopeLabel } from '../documentScope'
+import { libraryEvidence, scopeLabel } from '../documentScope'
 import ApprovalCard from './ApprovalCard'
 import { lazy, Suspense } from 'react'
 import SourcesCard from './SourcesCard'
@@ -21,6 +21,9 @@ export default function MessageItem({ msg, located, onResolveApproval, onReadSou
   if (msg.role === 'user') {
     return (
       <div data-history-message={msg.id} aria-current={located ? 'location' : undefined} className={`flex flex-col items-end gap-1.5 ${location}`}>
+        {msg.trace?.library_only === true && (
+          <span className="pr-2 text-xs text-[#B4B4B4]">仅查全部资料</span>
+        )}
         {msg.document_scope?.length > 0 && (
           <span className="max-w-[80%] truncate pr-2 text-xs text-[#B4B4B4]" title={msg.document_scope.map((d) => d.filename).join('、')}>
             {scopeLabel(msg.document_scope)}
@@ -33,6 +36,7 @@ export default function MessageItem({ msg, located, onResolveApproval, onReadSou
     )
   }
 
+  const evidence = libraryEvidence(msg)
   return (
     <div data-history-message={msg.id} aria-current={located ? 'location' : undefined} className={`min-w-0 ${location}`}>
       <TracePanel trace={msg.trace} streaming={msg.streaming} />
@@ -64,6 +68,7 @@ export default function MessageItem({ msg, located, onResolveApproval, onReadSou
       )}
 
       <SourcesCard sources={msg.sources} onRead={onReadSource} />
+      {evidence && <p role="status" className="mb-2 text-xs leading-relaxed text-amber-200/85">{evidence}</p>}
 
       {msg.content && (
         <div className="min-w-0">
