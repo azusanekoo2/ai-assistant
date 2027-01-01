@@ -32,6 +32,34 @@ function LibraryRow({ doc, current, term, checked, disabled, onToggle, onOpen })
   )
 }
 
+function DuplicateNavigation({ lookup, navigate }) {
+  const { number, pageCount, goTo } = lookup
+  if (pageCount < 2) return null
+  const jump = (n) => {
+    if (n !== number) navigate(() => goTo(n))
+  }
+  return (
+    <nav aria-label="重复资料翻页" className="flex shrink-0 items-center justify-between gap-1 border-t border-[#383838] px-2 py-1 text-xs text-[#D4D4D4]">
+      <button type="button" aria-label="上一页重复资料" disabled={number === 1} onClick={() => jump(number - 1)}
+        className="rounded-lg p-2 hover:bg-white/10 disabled:opacity-40"><ChevronLeft className="h-4 w-4" /></button>
+      <form key={number} className="flex items-center gap-1.5 tabular-nums" onSubmit={(event) => {
+        event.preventDefault()
+        jump(event.currentTarget.elements.page.valueAsNumber)
+      }}>
+        <label className="flex items-center gap-1.5">第
+          <input type="number" name="page" aria-label="重复资料页码" inputMode="numeric" min={1} max={pageCount}
+            required defaultValue={number}
+            className="w-12 rounded-md border border-[#515151] bg-[#212121] px-1 py-1.5 text-center" />
+          / {pageCount} 页
+        </label>
+        <button type="submit" className="rounded-lg px-2 py-2 hover:bg-white/10">跳转</button>
+      </form>
+      <button type="button" aria-label="下一页重复资料" disabled={number === pageCount} onClick={() => jump(number + 1)}
+        className="rounded-lg p-2 hover:bg-white/10 disabled:opacity-40"><ChevronRight className="h-4 w-4" /></button>
+    </nav>
+  )
+}
+
 export default function LibraryResults({
   library, lookup, review, term, activeId, selection, limit, groupName, missing, verification,
   onToggle, onOpen, onDiscard, onNavigate,
@@ -80,7 +108,7 @@ export default function LibraryResults({
         {lookup.results.map((doc) => (
           <Fragment key={doc.id}>
             {doc.groupSize && (
-              <h3 className="px-3 pt-3 pb-1 text-xs font-medium text-[#D4D4D4]">第 {doc.group} 组 · {doc.groupSize} 份</h3>
+              <h3 className="px-3 pt-3 pb-1 text-xs font-medium text-[#D4D4D4]">第 {doc.group} 组 · {doc.groupSize} 份{doc.groupRange}</h3>
             )}
             <LibraryRow doc={doc} current={doc.id === activeId} term={term}
               checked={selection.includes(doc.id)} disabled={selection.length >= limit && !selection.includes(doc.id)}
@@ -89,13 +117,14 @@ export default function LibraryResults({
             />
           </Fragment>
         ))}
-        {!lookup.busy && !lookup.error && !lookup.results.length && (
+        {!lookup.busy && !lookup.error && !lookup.outdated && !lookup.results.length && (
           <p className="p-4 text-center text-sm leading-relaxed text-[#AFAFAF]">
             {review ? '没有找到重复资料' : (term || lookup.filtered || lookup.number > 1) ? '未找到相关资料' : `可多选或拖入 ${library.formats.label} 文件，单个文件最大 10 MB。`}
           </p>
         )}
 
       </div>
+      {review && <DuplicateNavigation lookup={lookup} navigate={navigate} />}
       {!review && (lookup.number > 1 || lookup.more) && (
         <nav aria-label="资料翻页" className="flex shrink-0 items-center justify-between border-t border-[#383838] px-3 py-1 text-xs text-[#D4D4D4]">
           <button type="button" aria-label="上一页资料" disabled={lookup.number < 2} onClick={() => navigate(lookup.previous)}

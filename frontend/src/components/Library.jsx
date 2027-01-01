@@ -45,10 +45,10 @@ function LibraryView({ library, onApply, backendInfo }) {
   }, [])
   const term = passages ? '' : search.trim()
   const [review, setReview] = useState(false)
-  const duplicates = useDuplicateReview(review, documents, Boolean(catalog.cursor))
+  const limit = backendInfo.maxSelected || 10
+  const duplicates = useDuplicateReview(review, catalog, limit)
   const normal = useLibrarySearch(term, filters, catalog, bookmarkVersion, !review && !passages)
   const lookup = review ? duplicates : normal
-  const limit = backendInfo.maxSelected || 10
   const check = useSelectedDocuments(selection, catalog)
   const chosen = selection.map((id) => check.available.find((doc) => doc.id === id)).filter(Boolean)
   const missing = check.pending || check.error || chosen.length !== selection.length

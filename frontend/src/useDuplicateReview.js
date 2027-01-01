@@ -1,54 +1,55 @@
 import { useEffect, useMemo, useState } from 'react'
 import { fetchDuplicateGroups } from './api/documents.js'
+import { duplicatePages, duplicateRows } from './duplicatePages'
+import useSelectedDocuments from './useSelectedDocuments'
 
-// 仅用当前账号本次快照中的文档元信息填充组内 ID，忽略已经消失的记录。
-export function groupRows(groups, documents) {
-  const byId = new Map(documents.map((doc) => [doc.id, doc]))
-  const results = []
-  let total = 0
-  let outdated = false
-  for (const ids of groups) {
-    const available = ids.map((id) => byId.get(id)).filter(Boolean)
-    if (ids.length !== available.length) outdated = true
-    if (available.length < 2) continue
-    total++
-    for (const [i, doc] of available.entries()) {
-      results.push({ ...doc, group: total, groupSize: i === 0 ? available.length : null })
-    }
-  }
-  return { results, total, outdated }
-}
-
-export default function useDuplicateReview(active, documents, details = false) {
+export default function useDuplicateReview(active, catalog, limit) {
+  const { documents, cursor } = catalog
   const [data, setData] = useState(null)
   const [retry, setRetry] = useState(0)
-  // 资料库超出一页时由服务端补齐重复成员。已加载全部资料时可在本地直接更新名称。
-  const members = useMemo(() => details ? documents : documents.map((d) => d.id).sort().join(','),
-    [documents, details])
+  const [index, setIndex] = useState(0)
+  // 小资料库重命名只换名称。大资料库首页不反映其他页的变更，刷新后重新检查。
+  const members = useMemo(() => cursor ? documents : JSON.stringify(documents.map((d) => d.id).sort()),
+    [documents, cursor])
   useEffect(() => {
     if (!active) {
       setData(null)
+      setIndex(0)
       return
     }
     const controller = new AbortController()
     const timer = setTimeout(async () => {
       try {
-        const response = await fetchDuplicateGroups(controller.signal, details)
-        if (!controller.signal.aborted) setData({ ...response, members, retry })
-      } catch (err) {
-        if (!controller.signal.aborted) setData({ error: err, members, retry })
+        const { groups, skipped } = await fetchDuplicateGroups(controller.signal)
+        if (controller.signal.aborted) return
+        const pages = duplicatePages(groups, limit)
+        setIndex((n) => Math.min(n, Math.max(0, pages.length - 1)))
+        setData({ total: groups.length, pages, skipped, members, retry })
+      } catch (error) {
+        if (!controller.signal.aborted) setData({ error, members, retry })
       }
     }, 120)
     return () => {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [members, active, retry, details])
-  const current = data?.members === members && data?.retry === retry ? data : null
-  const rows = useMemo(() => current?.groups ? groupRows(current.groups, current.documents || documents)
-    : { results: [], total: 0 }, [current, documents])
+  }, [members, active, retry, limit])
+  const current = active && data?.members === members && data?.retry === retry ? data : null
+  const page = current?.pages?.[index]
+  // 跨页时重新核对本页全部成员，避免在回到首页时仍显示已被其他窗口删除的文件。
+  const verification = useMemo(() => cursor ? { documents: [], paged: true } : catalog, [cursor, catalog, current])
+  const check = useSelectedDocuments(page?.ids || [], verification)
+  const ready = page && !check.pending && !check.error
+  const singlePage = current?.pages?.length === 1
+  const rows = useMemo(() => ready ? duplicateRows(page, check.available, singlePage) : { results: [] },
+    [page, ready, check.available, singlePage])
   return {
-    ...rows, busy: active && !current, error: current?.error, skipped: current?.skipped,
-    reload: () => setRetry((n) => n + 1),
+    ...rows, total: singlePage ? rows.total : current?.total, skipped: current?.skipped,
+    busy: active && (!current || check.pending), error: current?.error || check.error,
+    reload: check.error ? check.reload : () => setRetry((n) => n + 1),
+    key: current, number: index + 1, pageCount: current?.pages?.length || 0,
+    goTo: (number) => {
+      if (Number.isInteger(number) && number > 0 && number <= current?.pages?.length) setIndex(number - 1)
+    },
   }
 }

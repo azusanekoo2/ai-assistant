@@ -129,7 +129,7 @@ def verify_library_pages(tab, base, register, embed, capture):
     apply.click()
     expect(tab.get_by_title(title(0) + "、" + title(52), exact=True)).to_be_visible()
     tab.get_by_title("查看或选择资料").click()
-    with tab.expect_request("**/api/documents/duplicates?details=true"):
+    with tab.expect_request("**/api/documents/duplicates"):
         button(panel, "查找重复").click()
     expect(panel.get_by_text("重复资料 · 1 组")).to_be_visible()
     expect(rows).to_have_count(2)
