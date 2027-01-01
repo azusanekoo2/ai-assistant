@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
-import { ArrowLeft, Bookmark, BookOpen, Columns2, Files, FileSearch, Folders, Loader2, TextSearch, Upload, X } from 'lucide-react'
+import { ArrowLeft, Bookmark, BookOpen, ClipboardPaste, Columns2, Files, FileSearch, Folders, Loader2, TextSearch, Upload, X } from 'lucide-react'
 import useDuplicateReview from '../useDuplicateReview'
 import useLibrarySearch from '../useLibrarySearch'
 import useSelectedDocuments from '../useSelectedDocuments'
@@ -185,11 +185,16 @@ function LibraryView({ library, onApply, backendInfo }) {
                     </div>
                   )}
                   {backendInfo.importReview && (
-                    <button type="button" onClick={() => setCheckingFiles(true)}
-                      className="mt-2 inline-flex w-full items-center gap-2 rounded-lg px-1 py-1.5 text-xs text-[#DCDCDC] hover:bg-[#2B2B2B]">
-                      <FileSearch className="h-3.5 w-3.5" />导入前检查
-                      <span className="ml-auto text-[#AFAFAF]">预览、去重和估算</span>
-                    </button>
+                    <div className="mt-2 flex flex-wrap gap-2 text-xs text-[#DCDCDC]">
+                      <button type="button" onClick={() => setCheckingFiles('files')} title="预览、去重和估算"
+                        className="inline-flex items-center gap-2 rounded-lg px-1 py-2 hover:bg-[#2B2B2B]">
+                        <FileSearch className="h-3.5 w-3.5" />导入前检查
+                      </button>
+                      <button type="button" onClick={() => setCheckingFiles('text')}
+                        className="ml-auto inline-flex items-center gap-2 rounded-lg px-1 py-2 hover:bg-[#2B2B2B]">
+                        <ClipboardPaste className="h-3.5 w-3.5" />粘贴文字
+                      </button>
+                    </div>
                   )}
                   <div className="mt-2 flex flex-wrap items-center gap-1 px-1 text-xs text-[#AFAFAF]">
                     <span>{review ? (lookup.busy ? '检查中' : lookup.error ? '重复资料' : `重复资料 · ${lookup.total} 组`) : term ? '搜索结果' : normal.filtered ? '筛选结果' : '最近上传'}</span>
@@ -258,7 +263,7 @@ function LibraryView({ library, onApply, backendInfo }) {
       </div>
       {checkingFiles && (
         <Suspense fallback={null}>
-          <ImportReview library={library} backendInfo={backendInfo} onClose={() => setCheckingFiles(false)} />
+          <ImportReview library={library} textMode={checkingFiles === 'text'} backendInfo={backendInfo} onClose={() => setCheckingFiles(false)} />
         </Suspense>
       )}
       {bookmarksOpen && (

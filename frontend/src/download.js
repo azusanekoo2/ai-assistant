@@ -12,12 +12,21 @@ export async function requestFile(path, format, fallback, options) {
 
 export function saveFile(file, format, name) {
   if (!validFormat(format) || !['conversation', 'bookmarks'].includes(name)) throw new Error('未知下载格式')
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[:-]/g, '') + 'Z'
+  download(file, `${name}-${stamp}.${format}`)
+}
+
+export function saveTextDraft(file) {
+  if (!/\.(txt|md)$/.test(file.name)) throw new Error('未知草稿格式')
+  download(file, file.name)
+}
+
+function download(file, filename) {
   const url = URL.createObjectURL(file)
   try {
     const link = document.createElement('a')
     link.href = url
-    const stamp = new Date().toISOString().slice(0, 19).replace(/[:-]/g, '') + 'Z'
-    link.download = `${name}-${stamp}.${format}`
+    link.download = filename
     link.click()
   } finally {
     setTimeout(() => URL.revokeObjectURL(url), 1000)

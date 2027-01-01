@@ -1,6 +1,7 @@
 import { pdfSuffix } from '../pdfPages'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, FileSearch, Loader2, RefreshCw, X } from 'lucide-react'
+import { DiscardDraft, TextDraft } from './TextDraft'
 import { inspectFiles, summarizeReview } from '../importReview'
 import { iconButton, Modal, primary } from './LibraryControls'
 
@@ -65,8 +66,10 @@ function FileRow({ row, mode, busy, onToggle }) {
   )
 }
 
-export default function ImportReview({ library, backendInfo, onClose }) {
-  const [mode, setMode] = useState(library.keywordOnly ? 'keyword' : 'hybrid')
+export default function ImportReview({ library, backendInfo, onClose, textMode = false }) {
+  const [mode, setMode] = useState(textMode || library.keywordOnly ? 'keyword' : 'hybrid')
+  const [draft, setDraft] = useState(() => textMode ? { title: '', text: '', format: 'txt' } : null)
+  const [discarding, setDiscarding] = useState(false)
   const [rows, setRows] = useState([])
   const [choices, setChoices] = useState(() => new Map())
   const [agreed, agree] = useState(false)
@@ -80,9 +83,20 @@ export default function ImportReview({ library, backendInfo, onClose }) {
   const busy = pending > 0
   const canApply = !busy && items.length > 0 && (!batches || agreed)
   const pages = Math.ceil(rows.length / PAGE)
-  const close = () => {
+  const editing = textMode && !rows.length
+  const finish = () => {
     current.current?.abort()
     onClose()
+  }
+  const edit = () => {
+    current.current?.abort()
+    agree(false)
+    setRows([])
+  }
+  const close = () => {
+    if (!draft?.title && !draft?.text) return finish()
+    if (busy) edit()
+    setDiscarding(true)
   }
   useEffect(() => () => current.current?.abort(), [])
 
@@ -113,84 +127,108 @@ export default function ImportReview({ library, backendInfo, onClose }) {
     if (!canApply || library.identity.aborted || submitted.current) return
     submitted.current = true
     library.queue.addReviewed(items)
-    close()
+    finish()
   }
 
-  return (
+  const drag = (event) => {
+    event.stopPropagation()
+    if (!textMode || event.dataTransfer.types.includes('Files')) event.preventDefault()
+  }
+  const dialog = (content) => (
     <Modal titleId="import-review" onClose={close}
       className="h-[84dvh] w-[680px] max-w-[94vw] rounded-3xl max-md:h-[94dvh] max-md:rounded-2xl">
-      <div className="flex h-full min-h-0 flex-col" onDragOver={(e) => e.preventDefault()}
-        onDrop={(e) => { e.preventDefault(); e.stopPropagation(); check(Array.from(e.dataTransfer.files)) }}>
+      <div className="flex h-full min-h-0 flex-col" onDragOver={drag}
+        onDrop={(event) => {
+          drag(event)
+          if (!textMode) check(Array.from(event.dataTransfer.files))
+        }}>
         <header className="flex shrink-0 items-center gap-2 border-b border-[#383838] px-4 py-3 md:px-6">
           <FileSearch className="h-5 w-5" />
-          <h2 id="import-review" className="mr-auto text-[22px] font-semibold">导入前检查</h2>
+          <h2 id="import-review" className="mr-auto text-[22px] font-semibold">{editing ? '粘贴文字' : '导入前检查'}</h2>
           <button type="button" className={iconButton} onClick={close} title="关闭导入检查"><X className="h-5 w-5" /></button>
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 md:px-6" key={`${batch}-${page}`}>
-          <div className="space-y-3 border-b border-[#383838] py-4 text-xs leading-relaxed text-[#C0C0C0]">
-            <p>选择或拖入文件后，将上传到应用服务器解析。检查不入库，不调用模型。确认导入会再次上传勾选的文件。</p>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <input ref={input} type="file" multiple className="hidden" accept={library.formats.accept}
-                onChange={(e) => { check(Array.from(e.target.files || [])); e.target.value = '' }} />
-              <button type="button" className="rounded-full border border-[#555] px-3 py-2 text-sm text-[#ECECEC] hover:bg-[#333]"
-                onClick={() => input.current?.click()}>{rows.length ? '重新选择文件' : '选择文件并检查'}</button>
-              {rows.length > 0 ? (
-                <button type="button" className="inline-flex items-center gap-1.5 py-2 hover:text-white disabled:opacity-40"
-                  disabled={busy} onClick={() => check(rows.map((r) => r.file))}>
-                  <RefreshCw className="h-3.5 w-3.5" />重新检查
-                </button>
-              ) : <span>{library.formats.label} · 单份最多 10 MB</span>}
-            </div>
-            <div role="group" aria-label="本批导入方式" className="flex gap-4 text-sm text-[#ECECEC]">
-              {[['keyword', '仅关键词'], ['hybrid', '语义和关键词']].map(([value, label]) => (
-                <label key={value} className="inline-flex cursor-pointer items-center gap-1.5">
-                  <input type="radio" name="review-mode" value={value} checked={mode === value}
-                    disabled={value === 'hybrid' && !backendInfo.embeddingConfigured}
-                    className="h-4 w-4 accent-white" onChange={() => changeMode(value)} />{label}
-                </label>
-              ))}
-            </div>
-            {!backendInfo.embeddingConfigured && <p>未配置向量服务，可按关键词导入。</p>}
-            {!rows.length && (
-              <p>可查看解码结果、开头、中间和末尾的片段。同批内容相同的文件只选一份。已有相同索引或正在处理的文件将跳过。</p>
-            )}
-          </div>
-          <section aria-label="文件检查结果" aria-busy={busy}>
-            {entries.slice(page * PAGE, (page + 1) * PAGE).map((row) => (
-              <FileRow key={row.id} row={row} mode={mode} onToggle={toggle} busy={busy} />
-            ))}
-          </section>
-        </div>
-        <footer className="shrink-0 space-y-2 border-t border-[#383838] px-4 py-3 text-xs leading-relaxed text-[#C9C9C9] md:px-6">
-          <div className="flex items-center justify-between gap-2">
-            <div role="status" className="tabular-nums">
-              {busy ? `已检查 ${rows.length - pending} / ${rows.length} 份` :
-                `已选 ${items.length} / ${rows.length} 份 · ${count(chunks)} 个片段`}
-              {failed > 0 && <span className="ml-2 text-amber-200">{failed} 份失败</span>}
-            </div>
-            {pages > 1 && (
-              <div className="flex shrink-0 items-center gap-1">
-                <button type="button" title="上一页文件" onClick={() => setPage(page - 1)} disabled={!page}
-                  className={iconButton}><ChevronLeft className="h-4 w-4" /></button>
-                {page + 1} / {pages}
-                <button type="button" title="下一页文件" onClick={() => setPage(page + 1)} disabled={page >= pages - 1}
-                  className={iconButton}><ChevronRight className="h-4 w-4" /></button>
-              </div>
-            )}
-          </div>
-          {!busy && batches > 0 && (
-            <label className="flex cursor-pointer items-start gap-2 text-amber-100 [overflow-wrap:anywhere]">
-              <input type="checkbox" checked={agreed} onChange={(e) => agree(e.target.checked)}
-                className="mt-0.5 h-4 w-4 shrink-0 accent-white" />
-              同意将所选文件的切片发给 {models.join('、')}。预计 {count(batches)} 批，可能收费，重试可能增加用量。
-            </label>
-          )}
-          <div className="flex items-center justify-between gap-3">
-            <button type="button" onClick={close} className="px-1 py-2 text-sm hover:text-white">{busy ? '停止检查' : '取消'}</button>
-            <button type="button" onClick={submit} className={primary} disabled={!canApply}>确认导入 {items.length} 份</button>
-          </div>
-        </footer>
+        {content}
+        {discarding && <DiscardDraft onReturn={() => setDiscarding(false)} onDiscard={finish} />}
       </div>
     </Modal>
+  )
+
+  if (editing) return dialog(
+    <TextDraft value={draft} onChange={setDraft} onCheck={(file) => check([file])} onClose={close} />,
+  )
+
+  return dialog(
+    <>
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 md:px-6" key={`${batch}-${page}`}>
+        <div className="space-y-3 border-b border-[#383838] py-4 text-xs leading-relaxed text-[#C0C0C0]">
+          <p>{textMode ? '检查不入库，不调用模型。确认导入会再次上传这份文字，并清空当前草稿。'
+            : '选择或拖入文件后，将上传到应用服务器解析。检查不入库，不调用模型。确认导入会再次上传勾选的文件。'}</p>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            {!textMode && (
+              <input ref={input} type="file" multiple className="hidden" accept={library.formats.accept}
+                onChange={(e) => { check(Array.from(e.target.files || [])); e.target.value = '' }} />
+            )}
+            <button type="button" className="rounded-full border border-[#555] px-3 py-2 text-sm text-[#ECECEC] hover:bg-[#333]"
+              onClick={textMode ? edit : () => input.current?.click()} autoFocus={textMode}>
+              {textMode ? '修改文字' : rows.length ? '重新选择文件' : '选择文件并检查'}
+            </button>
+            {rows.length > 0 ? (
+              <button type="button" className="inline-flex items-center gap-1.5 py-2 hover:text-white disabled:opacity-40"
+                disabled={busy} onClick={() => check(rows.map((r) => r.file))}>
+                <RefreshCw className="h-3.5 w-3.5" />重新检查
+              </button>
+            ) : <span>{library.formats.label} · 单份最多 10 MB</span>}
+          </div>
+          <div role="group" aria-label="本批导入方式" className="flex gap-4 text-sm text-[#ECECEC]">
+            {[['keyword', '仅关键词'], ['hybrid', '语义和关键词']].map(([value, label]) => (
+              <label key={value} className="inline-flex cursor-pointer items-center gap-1.5">
+                <input type="radio" name="review-mode" value={value} checked={mode === value}
+                  disabled={value === 'hybrid' && !backendInfo.embeddingConfigured}
+                  className="h-4 w-4 accent-white" onChange={() => changeMode(value)} />{label}
+              </label>
+            ))}
+          </div>
+          {!backendInfo.embeddingConfigured && <p>未配置向量服务，可按关键词导入。</p>}
+          {!rows.length && (
+            <p>可查看解码结果、开头、中间和末尾的片段。同批内容相同的文件只选一份。已有相同索引或正在处理的文件将跳过。</p>
+          )}
+        </div>
+        <section aria-label="文件检查结果" aria-busy={busy}>
+          {entries.slice(page * PAGE, (page + 1) * PAGE).map((row) => (
+            <FileRow key={row.id} row={row} mode={mode} onToggle={toggle} busy={busy} />
+          ))}
+        </section>
+      </div>
+      <footer className="shrink-0 space-y-2 border-t border-[#383838] px-4 py-3 text-xs leading-relaxed text-[#C9C9C9] md:px-6">
+        <div className="flex items-center justify-between gap-2">
+          <div role="status" className="tabular-nums">
+            {busy ? `已检查 ${rows.length - pending} / ${rows.length} 份` :
+              `已选 ${items.length} / ${rows.length} 份 · ${count(chunks)} 个片段`}
+            {failed > 0 && <span className="ml-2 text-amber-200">{failed} 份失败</span>}
+          </div>
+          {pages > 1 && (
+            <div className="flex shrink-0 items-center gap-1">
+              <button type="button" title="上一页文件" onClick={() => setPage(page - 1)} disabled={!page}
+                className={iconButton}><ChevronLeft className="h-4 w-4" /></button>
+              {page + 1} / {pages}
+              <button type="button" title="下一页文件" onClick={() => setPage(page + 1)} disabled={page >= pages - 1}
+                className={iconButton}><ChevronRight className="h-4 w-4" /></button>
+            </div>
+          )}
+        </div>
+        {!busy && batches > 0 && (
+          <label className="flex cursor-pointer items-start gap-2 text-amber-100 [overflow-wrap:anywhere]">
+            <input type="checkbox" checked={agreed} onChange={(e) => agree(e.target.checked)}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-white" />
+            同意将所选文件的切片发给 {models.join('、')}。预计 {count(batches)} 批，可能收费，重试可能增加用量。
+          </label>
+        )}
+        <div className="flex items-center justify-between gap-3">
+          <button type="button" onClick={busy && textMode ? edit : close}
+            className="px-1 py-2 text-sm hover:text-white">{busy ? '停止检查' : '取消'}</button>
+          <button type="button" onClick={submit} className={primary} disabled={!canApply}>确认导入 {items.length} 份</button>
+        </div>
+      </footer>
+    </>,
   )
 }
