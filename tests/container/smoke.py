@@ -15,7 +15,7 @@ if os.environ.get("LOCAL_SMOKE_TEST") != "1" or os.environ.get("DB_PATH") != "/a
     raise SystemExit("仅供本地 smoke 容器使用")
 
 from offline_provider import OfflineProvider
-from library_checks import verify_alias, verify_bookmark_export, verify_pdf, verify_word
+from library_checks import verify_alias, verify_bookmark_export, verify_pdf, verify_upload_limits, verify_word
 
 BASE = "http://127.0.0.1:8000"
 STATE = Path("/app/data/smoke-state.json")
@@ -226,6 +226,7 @@ def verify():
         state = {"username": "local_smoke", "password": secrets.token_urlsafe(16)}
         user = api("/api/auth/register", state)["token"]
         other = api("/api/auth/register", {"username": "smoke_other", "password": secrets.token_urlsafe(16)})["token"]
+        verify_upload_limits(api, user)
         doc = import_checked(user, other)
         verify_alias(api, user, doc["id"], other)
         assert not doc["reused"] and OfflineProvider.calls == 1

@@ -9,8 +9,9 @@ import auth
 import document_api
 import rag
 from storage import get_conn
+from upload_transport import UploadRoute
 
-router = APIRouter(tags=["导入检查"])
+router = APIRouter(tags=["导入检查"], route_class=UploadRoute)
 
 
 def _option(conn, upload):

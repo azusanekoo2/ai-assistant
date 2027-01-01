@@ -22,6 +22,7 @@ import retrieval
 import semantic_index
 import session_store
 import upload_index
+from upload_transport import UploadRoute
 
 router = APIRouter(tags=["文档资料"])
 router.include_router(library_api.router)
@@ -144,7 +145,10 @@ def _lookup(req, user_id, *, keyword_only):
     return JSONResponse(result, headers=_upload_headers(pending=result["status"] == "pending"))
 
 
-@router.post("/api/documents", summary="上传文档并执行切块与向量化入库")
+uploads = APIRouter(route_class=UploadRoute)
+
+
+@uploads.post("/api/documents", summary="上传文档并执行切块与向量化入库")
 async def upload_document(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
@@ -156,11 +160,14 @@ async def upload_document(
 
 
 # 单独使用路径，防止旧服务器忽略新参数后误调付费向量服务。
-@router.post("/api/documents/keyword", summary="仅保存原文切片和关键词索引，不请求向量服务")
+@uploads.post("/api/documents/keyword", summary="仅保存原文切片和关键词索引，不请求向量服务")
 async def import_keyword(
     file: UploadFile = File(...), current_user: dict = Depends(auth.get_current_user),
 ):
     return await ingest_file(file, current_user["id"], keyword_only=True)
+
+
+router.include_router(uploads)
 
 
 async def ingest_file(file, user_id, *, keyword_only, enqueue=None, review_id=None):

@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 
+import anyio
 import bcrypt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -147,6 +148,12 @@ def decode_access_token(token: str) -> dict:
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="登录凭证无效，请重新登录",
         )
+
+
+async def verify_upload_user(request):
+    """上传表单解析前走与普通接口相同的登录检查。数据库读取不占用事件循环。"""
+    credentials = await _bearer_scheme(request)
+    await anyio.to_thread.run_sync(get_current_user, credentials)
 
 
 def get_current_user(

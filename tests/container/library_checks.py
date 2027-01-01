@@ -1,6 +1,7 @@
 """断网容器启动和重启后的文档预检、分页筛选与 PDF 物理页号。"""
 
 import hashlib
+from http.client import HTTPConnection
 
 from pdf_fixture import pdf
 from word_fixture import docx, paragraph, table
@@ -95,3 +96,28 @@ def verify_word(api, user, other):
     api(base + "/" + saved["id"], method="DELETE", token=user)
     assert api(path, probe, token=user)["status"] == "missing"
     print("PASS DOCX inspection, table text, filtering, private preflight and reuse across file formats")
+
+
+def verify_upload_limits(api, user):
+    path = "/api/documents/import/inspect"
+    # 仅发送请求头。服务端无需先读取文件，即可作出登录与请求总长判断。
+    for token, status in ((None, 401), (user, 413)):
+        conn = HTTPConnection("127.0.0.1", 8000, timeout=5)
+        try:
+            conn.putrequest("POST", path)
+            if token:
+                conn.putheader("Authorization", "Bearer " + token)
+            conn.putheader("Content-Type", "multipart/form-data; boundary=OfflineTest")
+            conn.putheader("Content-Length", str(11 * 1024 * 1024))
+            conn.putheader("Expect", "100-continue")
+            conn.endheaders()
+            with conn.getresponse() as response:
+                assert response.status == status and response.getheader("Cache-Control") == "no-store"
+        finally:
+            conn.close()
+    # 真正发送一份恰好 10 MiB 的文件，额外留出的表单空间不影响合法文件。
+    content = b"allowed".ljust(10 * 1024 * 1024)
+    review = api(path, content, token=user, upload=True)
+    assert review["characters"] == 7 and review["samples"][0]["content"] == "allowed"
+    assert not api("/api/documents", token=user)["documents"]
+    print("PASS early upload login and size check before body, exact 10 MiB file inspected without storage")
