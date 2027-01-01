@@ -52,6 +52,7 @@ async def generate_chat_sse(
     llm_messages: list[dict],
     active_tools: list[dict],
     document_ids: list[str] | None = None,
+    library_only: bool = False,
     parent_message_id: int | None = None,
     selected_sources: list[dict] | None = None,
     approvals: ApprovalManager = approval_manager,
@@ -67,9 +68,15 @@ async def generate_chat_sse(
     failure = {}
     pending_approval_id: str | None = None
 
-    mcp_schemas = mcp.get_openai_schemas() if document_ids is None else []
-    all_tools = [] if selected_sources else active_tools + mcp_schemas
-    mcp_suffix = _build_mcp_prompt_suffix(mcp) if document_ids is None else ""
+    # 全库检索没有显式的文档 ID，仍然必须关闭外部工具、提示词和审批入口。
+    external = document_ids is None and not library_only and not selected_sources
+    if selected_sources:
+        all_tools = []
+    elif external:
+        all_tools = active_tools + mcp.get_openai_schemas()
+    else:
+        all_tools = [tool for tool in active_tools if tool in agent.RAG_TOOLS]
+    mcp_suffix = _build_mcp_prompt_suffix(mcp) if external else ""
     if mcp_suffix and llm_messages and llm_messages[0].get("role") == "system":
         llm_messages = [
             {"role": "system", "content": llm_messages[0]["content"] + mcp_suffix},
@@ -89,6 +96,8 @@ async def generate_chat_sse(
 
     def snapshot():
         trace = tracer.snapshot()
+        if library_only:
+            trace["library_only"] = True
         if parent_message_id is not None:
             trace["parent_message_id"] = parent_message_id
         if outcome != "complete":
@@ -185,7 +194,7 @@ async def generate_chat_sse(
                 ).strip()
 
                 approval_status: str | None = None
-                is_mcp = document_ids is None and mcp.has_tool(fn_name)
+                is_mcp = external and mcp.has_tool(fn_name)
                 t0_tool = time.perf_counter()
 
                 # 外部/MCP 工具强制走网页端 Human-in-the-Loop 审批流
@@ -227,7 +236,7 @@ async def generate_chat_sse(
                             user_id=user_id,
                             fn_name=fn_name,
                             raw_args=raw_args,
-                            document_ids=document_ids,
+                            document_ids=document_ids, library_only=library_only,
                         )
                 except Exception as tool_exc:
                     logging.getLogger(__name__).warning("工具调用失败 (%s)", type(tool_exc).__name__)

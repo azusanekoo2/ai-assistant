@@ -121,3 +121,29 @@ def verify_upload_limits(api, user):
     assert review["characters"] == 7 and review["samples"][0]["content"] == "allowed"
     assert not api("/api/documents", token=user)["documents"]
     print("PASS early upload login and size check before body, exact 10 MiB file inspected without storage")
+
+
+def verify_library_chat(api, user, other):
+    """当前账号仅有一份关键词文档，另一个账号有同名、正文部分相同的资料。"""
+    from offline_provider import OfflineProvider
+
+    assert api("/api/health")["library_chat"]
+    path = "/api/chat/library"
+    req = {"message": "isolated-library"}
+    calls, chats = OfflineProvider.calls, OfflineProvider.chats
+    api(path, req, token=user, expected=409)
+    saved = api("/api/documents/keyword", b"private-evidence", upload=True, token=user)
+    api(path, dict(req, document_ids=[saved["id"]]), token=user, expected=422)
+    events = api(path, req, token=user)
+    assert events[-1]["trace"]["library_only"] is True
+    assert events[-1]["turn_usage"]["total_tokens"] == 36
+    assert [hit["doc_id"] for e in events for hit in e.get("sources", [])] == [saved["id"]]
+    session_id = events[0]["session"]["id"]
+    api(path, dict(req, session_id=session_id), token=other, expected=404)
+    history = api(f"/api/sessions/{session_id}/messages?limit=2", token=user)["messages"]
+    assert all(m["trace"]["library_only"] is True for m in history)
+    assert history[1]["trace"]["parent_message_id"] == history[0]["id"]
+    plain = api("/api/chat", {"message": "limit-check", "session_id": session_id}, token=user)
+    assert plain[-2]["trace"]["finish_reason"] == "length"
+    assert OfflineProvider.calls == calls and OfflineProvider.chats == chats + 3
+    print("PASS whole-library SSE, own evidence, no external tools, history isolation and zero embeddings")

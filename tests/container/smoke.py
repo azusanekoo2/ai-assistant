@@ -15,7 +15,7 @@ if os.environ.get("LOCAL_SMOKE_TEST") != "1" or os.environ.get("DB_PATH") != "/a
     raise SystemExit("仅供本地 smoke 容器使用")
 
 from offline_provider import OfflineProvider
-from library_checks import verify_alias, verify_bookmark_export, verify_pdf, verify_upload_limits, verify_word
+from library_checks import verify_alias, verify_bookmark_export, verify_library_chat, verify_pdf, verify_upload_limits, verify_word
 
 BASE = "http://127.0.0.1:8000"
 STATE = Path("/app/data/smoke-state.json")
@@ -49,7 +49,7 @@ def api(path, data=None, *, token=None, method=None, expected=200, upload=False,
                 assert response.headers.get("Cache-Control") == "no-store"
                 assert response.headers.get("X-Content-Type-Options") == "nosniff"
             body = response.read()
-            if path == "/api/chat":
+            if path in ("/api/chat", "/api/chat/library"):
                 frames = [line[6:] for line in body.splitlines() if line.startswith(b"data: ")]
                 assert frames[-1] == b"[DONE]"
                 return [json.loads(data) for data in frames[:-1]]
@@ -294,6 +294,7 @@ def verify():
         state["pdf"] = verify_pdf(api, user, other=other)
         state["checked"] = verify_bookmark_export(api, user, doc["id"], other)
         assert OfflineProvider.calls == 8 and OfflineProvider.chats == 5
+        verify_library_chat(api, other, user)
         STATE.write_text(json.dumps({**state, "id": doc["id"], "upgraded": upgraded, "session": session}))
         print("PASS image, static assets, MCP, JWT, real SDK embeddings, async upgrade, revision rebuild, UTF-16 reuse, scoped SSE, truncation, overview, ownership, search, exact passages, import review")
     else:

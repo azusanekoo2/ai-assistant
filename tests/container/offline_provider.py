@@ -39,7 +39,14 @@ class OfflineProvider(BaseHTTPRequestHandler):
         OfflineProvider.chats += 1
         assert payload["stream"]
         tools = {entry["function"]["name"] for entry in payload.get("tools", [])}
+        library = "isolated-library" in str(payload["messages"])
+        if library:
+            assert "当前账号的全部文档" in payload["messages"][0]["content"]
+            assert tools == {"list_documents", "search_documents"}
+            assert "登录后核对的备注" not in str(payload)
         if payload["messages"][-1]["content"] == "limit-check":
+            assert not library and "找到模拟依据" not in str(payload)
+            assert "web_search" in tools
             delta, finish = {"content": "尚未完成的回复"}, "length"
         elif not tools:
             info = json.loads(payload["messages"][-1]["content"])
@@ -57,6 +64,7 @@ class OfflineProvider(BaseHTTPRequestHandler):
         elif payload["messages"][-1]["role"] == "tool":
             text = payload["messages"][-1]["content"]
             assert "evidence" in text and "unrelated" not in text
+            assert ("private-evidence" in text) is library
             catalog = json.loads(payload["messages"][-2]["content"])
             assert catalog == {"total": 1, "offset": 0, "next_offset": None,
                                "documents": [{"filename": "sample.md", "chunk_count": 1}]}

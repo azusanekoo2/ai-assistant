@@ -77,6 +77,8 @@ def _message(message, include_sources):
     if include_sources:
         if entry["role"] == "user":
             entry["document_scope"] = _scope(message["document_scope"])
+            if (message["trace"] or {}).get("library_only") is True:
+                entry["library_only"] = True
         else:
             entry["sources"] = _sources(message["sources"])
     return entry
@@ -109,6 +111,8 @@ def _txt(meta, messages):
         if entry.get("finish_status"):
             name += f"（{FINISH[entry['finish_status']]}）"
         yield f"\n{name} · {entry['created_at']}\n{entry['content']}\n"
+        if entry.get("library_only"):
+            yield "选用资料 · 仅查全部资料（提问时的个人资料库）\n"
         for doc in entry.get("document_scope", ()):
             yield f"选用资料 · {_label(doc)}\n"
         for i, item in enumerate(entry.get("sources", ()), 1):

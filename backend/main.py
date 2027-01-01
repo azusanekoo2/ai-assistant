@@ -14,7 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from openai import AsyncOpenAI
-from pydantic import BaseModel, Field, SecretStr, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, model_validator
 
 import agent
 from api_privacy import PrivateResponses, validation_details
@@ -98,12 +98,27 @@ async def validation_error(request: Request, exc: RequestValidationError):
     return JSONResponse({"detail": validation_details(exc)}, status_code=422)
 
 
-class ChatRequest(BaseModel):
+class _ChatInput(BaseModel):
     message: str = Field(..., min_length=1)
     session_id: str | None = Field(default=None)
     mode: str = Field(default="fast")
+
+
+class LibraryChatRequest(_ChatInput):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ChatRequest(_ChatInput):
     document_focus: Focus | None = None
     document_ids: DocumentIds | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_misrouted_scope(cls, data):
+        # 普通聊天兼容原有附加字段，但不得默默忽略专用入口的范围标记。
+        if isinstance(data, dict) and ("library_only" in data or "libraryOnly" in data):
+            raise ValueError("全库问答请使用 /api/chat/library")
+        return data
 
 
 class ApprovalDecisionRequest(BaseModel):
@@ -152,6 +167,7 @@ def health_check():
         "bookmarks": True,
         "bookmark_export": True,
         "document_groups": True,
+        "library_chat": True,
         "document_comparison": True,
         "session_management": True,
         "session_export": True,
@@ -274,7 +290,16 @@ async def chat_stream_endpoint(
     req: ChatRequest,
     current_user: dict = Depends(auth.get_current_user),
 ):
-    user_id = current_user["id"]
+    return await _chat(req, current_user["id"])
+
+
+# 使用独立入口，旧服务不支持时客户端不会误入允许外部工具的普通对话。
+@app.post("/api/chat/library", summary="仅查询当前账号的全部资料，停用网页与 MCP 工具")
+async def library_chat(req: LibraryChatRequest, current_user: dict = Depends(auth.get_current_user)):
+    return await _chat(req, current_user["id"])
+
+
+async def _chat(req: _ChatInput, user_id: str):
     user_message = req.message.strip()
     if not user_message:
         raise HTTPException(status_code=400, detail="消息内容不能为空白字符")
@@ -285,6 +310,7 @@ async def chat_stream_endpoint(
         model, mode = chat_stream.resolve_chat_model(req.mode, default_model)
         context = await anyio.to_thread.run_sync(
             _save_turn, session, user_id, user_message, document_ids, scope, excerpts,
+            isinstance(req, LibraryChatRequest),
         )
         events = chat_stream.generate_chat_sse(
             client=client, model=model, mode=mode, user_id=user_id, document_ids=document_ids, **context,
@@ -296,10 +322,11 @@ async def chat_stream_endpoint(
 
 
 def _validate_turn(req, user_id):
-    document_ids = document_api.selected_ids(req.document_ids)
+    library_only = isinstance(req, LibraryChatRequest)
+    document_ids = None if library_only else document_api.selected_ids(req.document_ids)
     scope = []
     excerpts = None
-    if req.document_focus is not None:
+    if not library_only and req.document_focus is not None:
         if isinstance(req.document_focus, document_focus.Passages):
             # 新接口要求精确范围，旧版概览仍允许重复提交后去重。
             document_ids = req.document_ids
@@ -312,14 +339,18 @@ def _validate_turn(req, user_id):
         session = db.get_session(session_id=req.session_id, user_id=user_id)
         if not session:
             raise HTTPException(status_code=404, detail="指定的会话不存在")
+    if library_only and not document_store.has_documents(user_id):
+        raise HTTPException(status_code=409, detail="资料库为空，请先添加资料，或清除资料范围")
     return session, document_ids, scope, excerpts
 
 
-def _save_turn(session, user_id, user_message, document_ids, scope, excerpts):
+def _save_turn(session, user_id, user_message, document_ids, scope, excerpts, library_only=False):
     if not session:
         session = db.create_session(user_id=user_id)
     session_id = session["id"]
-    saved = db.add_message(session_id, "user", user_message, user_id=user_id, document_scope=scope)
+    # 全库是动态范围。只记录工具权限，不复制整份目录，也不伪造文档 ID。
+    saved = db.add_message(session_id, "user", user_message, user_id=user_id, document_scope=scope,
+                           trace={"library_only": True} if library_only else None)
     updated_session = db.get_session(session_id=session_id, user_id=user_id)
     if not saved or not updated_session:
         raise HTTPException(status_code=404, detail="指定的会话不存在")
@@ -327,7 +358,11 @@ def _save_turn(session, user_id, user_message, document_ids, scope, excerpts):
     # 断开的半条回复仅供用户查看，后续对话不能把它当作完整答案。
     history = [msg for msg in history if (msg.get("trace") or {}).get("finish_status") not in ("failed", "stopped")]
 
-    if excerpts:
+    history = agent.tool_history(history, library_only)
+    if library_only:
+        active_tools = RAG_TOOLS
+        system_prompt = agent.LIBRARY_SYSTEM_PROMPT
+    elif excerpts:
         active_tools = []
         system_prompt = document_focus.SYSTEM_PROMPT
         history = agent.scoped_history(history, document_ids, selections=scope)
@@ -352,7 +387,7 @@ def _save_turn(session, user_id, user_message, document_ids, scope, excerpts):
     if excerpts:
         llm_messages[-1]["content"] = document_focus.prompt(user_message, excerpts)
     return {
-        "selected_sources": excerpts,
+        "selected_sources": excerpts, "library_only": library_only,
         "session_id": session_id, "updated_session": updated_session,
         "llm_messages": llm_messages, "active_tools": active_tools,
         "parent_message_id": saved["id"],
