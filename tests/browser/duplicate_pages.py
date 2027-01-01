@@ -50,8 +50,15 @@ def verify_duplicate_pages(tab, base, register, embed, capture):
         page.fill(str(i))
         button(nav, "跳转").click()
 
-    with tab.expect_response("**/api/documents/duplicates") as summary:
+    # 首页刷新慢于查重防抖时，仍应等目录就绪再扫描一次，不得用旧目录提前发起查重。
+    refreshes = []
+    tab.route("**/api/documents?limit=40", lambda route: refreshes.append(route), times=1)
+    with tab.expect_request("**/api/documents?limit=40"):
         button(panel, "查找重复").click()
+    tab.wait_for_timeout(350)
+    assert not scans, "目录仍在刷新，已提前发起查重"
+    with tab.expect_response("**/api/documents/duplicates") as summary:
+        refreshes[0].continue_()
     assert set(summary.value.json()) == {"groups", "skipped"}
     read(1, 96, 87)
     expect(panel.get_by_text("重复资料 · 39 组")).to_be_visible()

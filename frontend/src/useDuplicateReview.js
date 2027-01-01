@@ -3,7 +3,7 @@ import { fetchDuplicateGroups } from './api/documents.js'
 import { duplicatePages, duplicateRows } from './duplicatePages'
 import useSelectedDocuments from './useSelectedDocuments'
 
-export default function useDuplicateReview(active, catalog, limit) {
+export default function useDuplicateReview(active, catalog, limit, refreshing) {
   const { documents, cursor } = catalog
   const [data, setData] = useState(null)
   const [retry, setRetry] = useState(0)
@@ -15,6 +15,11 @@ export default function useDuplicateReview(active, catalog, limit) {
     if (!active) {
       setData(null)
       setIndex(0)
+      return
+    }
+    // 打开查重时会同步刷新首页。等刷新落定再读分组，慢网络下也只扫描一次正文。
+    if (refreshing) {
+      setData(null)
       return
     }
     const controller = new AbortController()
@@ -33,8 +38,8 @@ export default function useDuplicateReview(active, catalog, limit) {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [members, active, retry, limit])
-  const current = active && data?.members === members && data?.retry === retry ? data : null
+  }, [members, active, retry, limit, refreshing])
+  const current = active && !refreshing && data?.members === members && data?.retry === retry ? data : null
   const page = current?.pages?.[index]
   // 跨页时重新核对本页全部成员，避免在回到首页时仍显示已被其他窗口删除的文件。
   const verification = useMemo(() => cursor ? { documents: [], paged: true } : catalog, [cursor, catalog, current])
