@@ -15,7 +15,7 @@ export default function SemanticUpgrade({ doc, plan, library, refresh }) {
         ) : (
           <>
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            {job.state === 'queued' ? '语义索引排队中' : '正在建立语义索引'}
+            {job.held ? '已暂停提交语义索引，可在任务列表继续' : job.state === 'queued' ? '语义索引排队中' : '正在建立语义索引'}
             {job.total > 1 && <span className="tabular-nums">{job.completed} / {job.total}</span>}
           </>
         )}

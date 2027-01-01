@@ -212,3 +212,114 @@ test('one confirmed upgrade, no duplicate POST or automatic upgrade after losing
   assert.equal(docs.length, 0)
   assert.equal(jobs.length, 0)
 })
+
+test('暂停拦截后续文件和确认过的索引，查询回执继续。恢复仍然最多两项，确认过的提交只发一次', async () => {
+  const posts = []
+  const polls = []
+  const docs = []
+  const tasks = []
+  let jobs = []
+  function record(name) {
+    const task = Promise.withResolvers()
+    tasks.push(task)
+    posts.push(name)
+    return task.promise
+  }
+  const queue = createUploadQueue((next) => { jobs = next }, (doc) => docs.push(doc), {
+    upload: (f) => record(f.name),
+    confirm: (f, plan) => record([f.name, plan.mode, plan.batches]),
+    upgrade: (id) => record(id),
+    follow: async ({ uploadId }) => { polls.push(uploadId); return { id: 'server' } },
+  })
+  queue.add([file('first'), file('second'), file('third')])
+  queue.holdSubmissions()
+  queue.addReviewed([{ file: file('checked'), mode: 'hybrid', plan_id: 'one', batches: 4 }])
+  queue.enableSemantic({ id: 'upgrade', filename: 'old.txt' }, { confirmed: true })
+  queue.restore([{ upload_id: 'receipt', filename: 'on-server.txt' }])
+  assert.deepEqual(posts, ['first.txt', 'second.txt'])
+  assert.deepEqual(jobs.map((j) => j.held), [false, false, true, true, true, false])
+  assert.ok(jobs.at(-1).resumable)
+  tasks[0].resolve({ id: 'first' })
+  await setImmediate()
+  assert.deepEqual(polls, ['receipt'])
+  assert.deepEqual(docs.map((doc) => doc.id), ['first', 'server'])
+  tasks[1].resolve({ id: 'second' })
+  await setImmediate()
+  assert.equal(posts.length, 2)
+  queue.resumeSubmissions()
+  assert.deepEqual(posts.slice(2), ['third.txt', ['checked.txt', 'hybrid', 4]])
+  assert.ok(!jobs.some((j) => j.held))
+  queue.cancelHeld([3, 4, 5])
+  tasks[2].resolve({ id: 'third' })
+  await setImmediate()
+  assert.equal(posts[4], 'upgrade')
+  tasks[3].reject(new TypeError('offline'))
+  tasks[4].resolve({ id: 'upgrade' })
+  await setImmediate()
+  queue.retry(4)
+  assert.deepEqual(jobs.map((j) => j.state), ['done', 'done', 'done', 'error', 'done', 'done'])
+  assert.equal(posts.length, 5)
+  assert.ok(jobs.every((j) => !('plan' in j || 'file' in j || 'uploadId' in j)))
+})
+
+test('取消只处理已核实暂停的本地项，保留新加入的任务、错误、活动提交和恢复的回执', async () => {
+  const starts = []
+  const queries = []
+  const { queue, jobs } = fixture((f, signal) => {
+    const task = Promise.withResolvers()
+    starts.push({ f, signal, task })
+    return task.promise
+  }, async ({ uploadId }) => {
+    queries.push(uploadId)
+    return { id: 'server' }
+  })
+  queue.add([file('1'), file('2'), file('3'), file('4'), { name: 'bad.png', size: 1 }])
+  queue.restore([{ upload_id: 'renew', filename: 'accepted.txt' }])
+  queue.holdSubmissions()
+  const first = jobs().map((j) => j.id)
+  queue.add([file('later')])
+  queue.cancelHeld(first)
+  assert.deepEqual(jobs().map((j) => j.id), [1, 2, 5, 6, 7])
+  assert.equal(jobs().at(-1).held, true)
+  assert.equal(starts.length, 2)
+  assert.ok(starts.every(({ signal }) => !signal.aborted))
+  queue.pause(6)
+  assert.equal(jobs().find((j) => j.id === 6).state, 'error')
+  assert.equal(jobs().find((j) => j.id === 6).resumable, true)
+  starts[0].task.resolve({ id: '1' })
+  await setImmediate()
+  assert.deepEqual(queries, [])
+  queue.retry(6)
+  await setImmediate()
+  assert.deepEqual(queries, ['renew'])
+  queue.cancelHeld([7])
+  queue.add([file('fresh')])
+  assert.deepEqual(starts.map(({ f }) => f.name), ['1.txt', '2.txt', 'fresh.txt'])
+  queue.clear()
+  assert.ok(starts.slice(1).every(({ signal }) => signal.aborted))
+})
+
+test('批量关闭仅清除指定复用提示，已入库、等待和失败的项目保持原状', async () => {
+  let count = 0
+  const { queue, jobs, docs } = fixture(async (f) => {
+    count++
+    if (f.name.startsWith('hold')) return new Promise(() => {})
+    return { id: f.name, reused: f.name.startsWith('dup'), filename: 'original.txt' }
+  })
+  queue.add(['dup1', 'fresh', 'dup2', 'dup3', 'hold1', 'hold2', 'pending'].map(file)
+    .concat({ name: 'invalid.bad', size: 1 }))
+  await setImmediate()
+  assert.equal(count, 6)
+  assert.equal(jobs()[0].docId, 'dup1.txt')
+  queue.dismissReused([1, 2, 3, 5, 6, 7, 8])
+  assert.deepEqual(jobs().map((j) => j.state), ['done', 'reused', 'uploading', 'uploading', 'queued', 'error'])
+  assert.equal(jobs()[1].docId, 'dup3.txt')
+  assert.equal(docs.length, 4)
+  queue.holdSubmissions()
+  queue.clear()
+  queue.add([file('new-owner')])
+  await setImmediate()
+  assert.equal(jobs().length, 1)
+  assert.equal(jobs()[0].state, 'done')
+  assert.equal(count, 7)
+})

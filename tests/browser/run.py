@@ -27,6 +27,7 @@ from tests.browser.anchors import verify_anchors
 from tests.browser.bookmark_export import verify_bookmark_export
 from tests.browser.bookmarks import verify_bookmark_errors, verify_bookmarks
 from tests.browser.comparison import verify_comparison
+from tests.browser.upload_jobs import verify_queue_logout, verify_reused_navigation, verify_upload_batch
 from tests.browser.duplicate_pages import verify_duplicate_pages
 from tests.browser.duplicates import verify_duplicates
 from tests.browser.encoding import verify_text_encodings
@@ -333,6 +334,12 @@ def main():
             verify_semantic(tab, embed, capture)
             with isolated("library-pages") as page:
                 verify_library_pages(page, base, register, embed, capture)
+            with isolated("upload-batch") as page:
+                verify_upload_batch(page, base, register, embed, capture)
+            with isolated("upload-reused") as page:
+                verify_reused_navigation(page, base, register, embed, capture)
+            with isolated("upload-logout") as page:
+                verify_queue_logout(page, base, register, embed, capture)
             with isolated("duplicate-pages") as page:
                 verify_duplicate_pages(page, base, register, embed, capture)
             with isolated("library-filters") as page:

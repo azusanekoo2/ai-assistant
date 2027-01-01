@@ -1,52 +1,12 @@
-import { ChevronRight, FileText, Loader2, RefreshCw, Trash2, X } from 'lucide-react'
+import { ChevronRight, FileText, RefreshCw, Trash2 } from 'lucide-react'
+import UploadJobs from './UploadJobs'
 import { UploadButton } from './LibraryControls'
 import { LIBRARY_PAGE_SIZE } from '../api/documents'
 
 const iconButton = 'shrink-0 rounded-md p-1.5 text-[#B4B4B4] hover:bg-[#383838] hover:text-white disabled:opacity-50'
-const jobText = {
-  uploading: '正在上传和处理',
-  waiting: '相同文档正在处理，将自动更新',
-  processing: '正在建立索引，将自动更新',
-  queued: '等待上传',
-}
-
-export function UploadItem({ job, queue }) {
-  const busy = ['uploading', 'waiting', 'processing'].includes(job.state)
-  const label = job.upgradeId && (busy || job.state === 'queued')
-    ? (job.state === 'queued' ? '语义索引排队中' : '正在建立语义索引')
-    : job.keywordOnly && job.state === 'uploading' ? '正在导入原文' : jobText[job.state] || job.message
-  const error = job.state === 'error'
-  return (
-    <div className={`mb-1.5 rounded-xl px-2.5 py-2 text-xs ${error ? 'bg-rose-500/10 text-rose-200' : 'bg-[#272727] text-[#D4D4D4]'}`}>
-      <div className="flex items-start justify-between gap-1">
-        <div role={error ? 'alert' : 'status'} className="min-w-0 leading-relaxed">
-          <p className="truncate font-medium text-[#ECECEC]" title={job.name}>{job.name}</p>
-          <p className="line-clamp-3 break-all" title={job.message}>{label}</p>
-        </div>
-        {busy ? <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin" /> : (
-          <button type="button" onClick={() => queue.dismiss(job.id)} title={job.state === 'queued' ? '取消排队' : '关闭提示'} className="rounded p-0.5 hover:bg-white/10">
-            <X className="h-3.5 w-3.5" />
-          </button>
-        )}
-      </div>
-      {busy && job.total > 1 && (
-        <div className="mt-1.5 text-xs text-[#B4B4B4]">
-          <progress aria-label="向量化进度" value={job.completed} max={job.total} className="block h-1 w-full accent-white" />
-          <span className="mt-1 block tabular-nums">{job.completed} / {job.total} 个片段</span>
-        </div>
-      )}
-      {busy && <button type="button" className="mt-1 underline underline-offset-2" onClick={() => queue.pause(job.id)}>停止等待</button>}
-      {error && job.canRetry && (
-        <button type="button" className="mt-1 underline underline-offset-2" onClick={() => queue.retry(job.id)}>
-          {job.resumable ? '继续查询' : job.keywordOnly ? '重新导入' : '重新上传'}
-        </button>
-      )}
-    </div>
-  )
-}
 
 export default function DocumentSection({ library, backendInfo }) {
-  const { documents, jobs, queue, confirmRemoval, refresh, refreshing, error } = library
+  const { documents, jobs, confirmRemoval, refresh, refreshing, error } = library
   return (
     <section className="flex max-h-[40%] min-h-0 flex-col border-t border-[#2E2E2E] px-3 py-3">
       <div className="mb-1.5 flex items-center justify-between">
@@ -70,7 +30,7 @@ export default function DocumentSection({ library, backendInfo }) {
           </p>
         )}
         {error && <p role="alert" className="mb-1.5 text-xs text-rose-300">{error}</p>}
-        {!library.panel && jobs.filter((job) => job.state !== 'done').map((job) => <UploadItem key={job.id} job={job} queue={queue} />)}
+        {!library.panel && <UploadJobs library={library} onOpen={library.open} />}
         {!documents.length && !jobs.length && (
           <p className="py-1 text-xs leading-relaxed text-[#9B9B9B]">可多选 {library.formats.label}，单个文件不超过 10 MB。</p>
         )}

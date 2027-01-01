@@ -4,6 +4,9 @@ import { waitForUpload } from './waitForUpload.js'
 
 const PARALLEL = 2
 
+// 有回执的任务已在服务端受理，只需查询状态。暂停和取消提交不能影响它们。
+const awaitingSubmit = (job) => job.state === 'queued' && !job.uploadId && !job.controller
+
 /** 队列只在已登录工作区内存中存在。组件只看到快照，文件与任务号不会写入浏览器存储。 */
 export function createUploadQueue(
   onJobs, onDocument,
@@ -11,15 +14,24 @@ export function createUploadQueue(
 ) {
   let jobs = []
   let sequence = 0
-  const notify = () => onJobs(jobs.map(({ id, name, state, message, uploadId, file, docId, completed, total, keywordOnly, upgradeId }) => ({
-    id, name, state, message, docId, completed, total, keywordOnly, upgradeId, canRetry: Boolean(file || uploadId), resumable: Boolean(uploadId),
-  })))
+  let held = false
+  function notify() {
+    if (held && !jobs.some(awaitingSubmit)) held = false
+    onJobs(jobs.map((job) => {
+      const { id, name, state, message, docId, completed, total, keywordOnly, upgradeId } = job
+      return {
+        id, name, state, message, docId, completed, total, keywordOnly, upgradeId,
+        canRetry: Boolean(job.file || job.uploadId), resumable: Boolean(job.uploadId),
+        held: held && awaitingSubmit(job),
+      }
+    }))
+  }
 
   function pump() {
     let slots = PARALLEL - jobs.filter((item) => item.controller).length
     for (const job of jobs) {
       if (!slots) break
-      if (job.state !== 'queued') continue
+      if (job.state !== 'queued' || (held && awaitingSubmit(job))) continue
       slots--
       const controller = new AbortController()
       job.controller = controller
@@ -144,9 +156,29 @@ export function createUploadQueue(
       }
       if (pending.length) pump()
     },
+    holdSubmissions() {
+      held = true
+      notify()
+    },
+    resumeSubmissions() {
+      held = false
+      pump()
+    },
+    cancelHeld(ids) {
+      if (!held) return
+      // 只取消确认界面列出的本地条目。新添的文件、已启动任务和等待查询的回执不能被误删。
+      const selected = new Set(ids)
+      jobs = jobs.filter((job) => !(selected.has(job.id) && awaitingSubmit(job)))
+      notify()
+    },
+    dismissReused(ids) {
+      const selected = new Set(ids)
+      jobs = jobs.filter((job) => !(selected.has(job.id) && job.state === 'reused' && !job.controller))
+      notify()
+    },
     pause(id) {
       const job = jobs.find((item) => item.id === id)
-      if (!job?.controller) return
+      if (!job?.controller && !(job?.state === 'queued' && job.uploadId)) return
       stop(job)
       job.state = 'error'
       job.message = '已停止等待，文档可能仍在处理'
@@ -171,6 +203,7 @@ export function createUploadQueue(
     clear() {
       jobs.forEach(stop)
       jobs = []
+      held = false
     },
   }
 }

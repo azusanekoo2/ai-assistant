@@ -1,7 +1,7 @@
 import { pdfSuffix } from '../pdfPages'
 import { Fragment, useEffect, useRef } from 'react'
 import { Check, ChevronLeft, ChevronRight, FileText } from 'lucide-react'
-import { UploadItem } from './DocumentSection'
+import UploadJobs from './UploadJobs'
 import { fileMeta, Highlight } from './LibraryControls'
 
 function LibraryRow({ doc, current, term, checked, disabled, onToggle, onOpen }) {
@@ -62,11 +62,9 @@ function DuplicateNavigation({ lookup, navigate }) {
 
 export default function LibraryResults({
   library, lookup, review, term, activeId, selection, limit, groupName, missing, verification,
-  onToggle, onOpen, onDiscard, onNavigate,
+  onToggle, onOpen, onOpenReused, onDiscard, onNavigate,
 }) {
   const list = useRef(null)
-  const { jobs, queue } = library
-  const pending = jobs.filter((job) => job.state !== 'done')
   useEffect(() => {
     list.current.scrollTop = 0
   }, [lookup.key, lookup.number, review])
@@ -98,7 +96,7 @@ export default function LibraryResults({
             部分所选资料已失效。<button type="button" className="underline" onClick={onDiscard}>移除失效选择</button>
           </p>
         )}
-        {pending.map((job) => <UploadItem key={job.id} job={job} queue={queue} />)}
+        <UploadJobs library={library} onOpen={onOpenReused} />
         {library.error && <p role="alert" className="p-2 text-xs text-rose-300">{library.error}</p>}
         {lookup.error && (
           <div role="alert" className="p-2 text-xs text-rose-300">

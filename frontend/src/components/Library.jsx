@@ -223,6 +223,7 @@ function LibraryView({ library, onApply, backendInfo }) {
                   selection={selection} limit={limit} groupName={groupName} missing={missing} verification={check}
                   onToggle={toggle} onDiscard={() => { setGroupName(''); setSelection(chosen.map((doc) => doc.id)) }}
                   onOpen={(doc) => { setTarget({ id: doc.id, chunk: doc.chunk_index }); setDetail(true) }}
+                  onOpenReused={(id) => { clearSearch(); setTarget({ id }); setDetail(true) }}
                   onNavigate={() => { setTarget({}); setDetail(false) }} />
               </>
             )}
