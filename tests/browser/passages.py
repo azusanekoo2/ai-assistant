@@ -79,7 +79,11 @@ def verify_passages(tab, base, register, embed, capture):
     expect(area.get_by_text("全部资料", exact=True)).to_be_visible()
     assert len(held) == 1
     held[0].fulfill(status=200, json={"semantic": "ready", "hits": []})
-    search.press("Enter")
+    expect(area.get_by_role("button", name="关键词查找", exact=True)).to_be_enabled()
+    expect(search).to_have_value(query)
+    with tab.expect_request("**/api/documents/retrieve") as retried:
+        search.press("Enter")
+    assert retried.value.post_data_json == {"query": query, "use_semantic": False}
     expect(area.get_by_text("相关片段 · 2 条")).to_be_visible()
     expect(area).to_contain_text("隔壁工区")
     assert "document_ids" not in requests[-1]

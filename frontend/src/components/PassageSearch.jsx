@@ -1,5 +1,5 @@
 import { pdfSuffix } from '../pdfPages'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Loader2, Search } from 'lucide-react'
 import { retrievePassages } from '../api/documents'
 import { PickPassage } from './PassagePicker'
@@ -41,7 +41,8 @@ export default function PassageSearch({
     (selection.length ? selection : [...byId.keys()].sort()).map((id) => [id, byId.get(id)?.index_mode]),
   ), [selection, byId])
 
-  useEffect(() => {
+  // 新范围绘制前取消上轮请求并解锁表单。快速按回车时不能由旧请求吞掉或取消新检索。
+  useLayoutEffect(() => {
     setResult(null)
     setError('')
     setBusy('')
