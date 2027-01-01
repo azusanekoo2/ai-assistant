@@ -42,19 +42,42 @@ def _word_count(words, lowered):
     return found
 
 
+def _single_count(singles, text):
+    """单字必须独立成段。连续汉字可整段跳过，重复较多时改为一次取出所有汉字段。"""
+    found = checks = 0
+    for char in singles:
+        start = text.find(char)
+        while start >= 0:
+            checks += 1
+            if checks > 8:
+                # singles 只含单字，交集自然排除所有长段，无需为长段生成二元组。
+                return len(singles.intersection(_HAN.findall(text)))
+            end = _HAN.match(text, start).end()
+            if end == start + 1 and (not start or not _HAN.fullmatch(text, start - 1, start)):
+                found += 1
+                break
+            start = text.find(char, end)
+    return found
+
+
 def keyword_scorer(query):
-    tokens = tokenize(query)
+    return _scorer(tokenize(query))
+
+
+def _scorer(tokens):
     if not tokens:
         return lambda _: 0.0
     # 短查询直接检查汉字二元组，避免为每段正文创建数百个无关字符串。
-    # 含独立汉字的查询必须完整分词，以保留原有的单字边界。
-    if len(tokens) > 64 or any(len(t) == 1 for t in tokens):
+    if len(tokens) > 64:
         return lambda text: len(tokens & tokenize(text)) / len(tokens)
     words = {t for t in tokens if t.isascii()}
-    pairs = tokens - words
+    singles = {t for t in tokens if len(t) == 1}
+    pairs = tokens - words - singles
 
     def score(text):
         count = sum(pair in text for pair in pairs)
+        if singles:
+            count += _single_count(singles, text)
         if words:
             count += _word_count(words, text.lower())
         return count / len(tokens)
@@ -107,7 +130,10 @@ def _keyword_top(rows, coverage, top_k):
 def _rank(query, query_vector, rows, top_k):
     if top_k <= 0:
         return []
-    coverage = keyword_scorer(query)
+    tokens = tokenize(query)
+    if not tokens and query_vector is None:
+        return []
+    coverage = _scorer(tokens)
     # 仅有关键词一路且相邻名次的 RRF 差严格大于四舍五入精度时，排序与覆盖率完全一致。
     # 更大的 k 仍使用原算法，以保留四位小数并列后的片段顺序。
     if query_vector is None and (RRF_K + top_k) * (RRF_K + top_k + 1) < 10000:

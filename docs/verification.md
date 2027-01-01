@@ -129,6 +129,25 @@ python scripts/benchmark_retrieval.py --keyword --sizes 32 1000 10000 50000 --re
 
 可以用 `git worktree add --detach ../keyword-base 286524b` 后分别追加 `--backend-dir ../keyword-base/backend` 复测旧实现。第一类合成查询每隔 139 段插入一次完整匹配，规模足够时第 974 段就可停止。32 段样本没有足够的满分命中。第二类加入不存在的编号以确保所有片段均须检查。一般查询的耗时仍取决于数据分布。峰值用 Python `tracemalloc` 跟踪，不含 SQLite 和操作系统文件缓存。
 
+### 查询中有独立汉字
+
+同一库交替运行 `1e73f20` 与当前的检索模块，逐轮核对所有结果字段和顺序。以下是 10,000 个合成片段上的中位耗时，前两组各 11 轮，最后一组单独测了 51 轮。
+
+| 查询 | 模式 | 原耗时 ms | 新耗时 ms |
+|---|---|---:|---:|
+| 我 的 维修分机 ERR-E407 XQZ987 | 仅关键词 | 886.46 | 140.02 |
+| 第 维修分机 | 混合，3072 维 | 977.58 | 171.80 |
+| ERR-E407 维修分机 XQZ987 | 仅关键词，无独立汉字 | 104.97 | 105.59 |
+
+短查询遇到独立汉字时先定位、核对两侧边界，连续命中较多时改为匹配整段汉字，避免为每段正文生成全部二元组。单字仍只命中独立出现的字。分词后没有关键词且未提供向量时跳过逐段打分。速度变化取决于查询与原文，未含单字的对照组接近原结果。
+
+```bash
+git show 1e73f20:backend/retrieval.py > ../previous-retrieval.py
+python scripts/benchmark_retrieval.py --compare-retrieval ../previous-retrieval.py --sizes 10000 --keyword --query '我 的 维修分机 ERR-E407 XQZ987' --repeats 11
+python scripts/benchmark_retrieval.py --compare-retrieval ../previous-retrieval.py --sizes 10000 --dimensions 3072 --query '第 维修分机' --repeats 11
+python scripts/benchmark_retrieval.py --compare-retrieval ../previous-retrieval.py --sizes 10000 --keyword --query 'ERR-E407 维修分机 XQZ987' --repeats 51
+```
+
 ### 文档入库
 
 对比暂存优化前的 `08e8310`。每次使用新库，模拟服务复用向量模板，每轮都检查切片数、写入字节数、改名重传和批次数。10,000 片时共 313 批，向量 BLOB 合计 122,880,000 字节。大文件峰值明显下降，耗时随规模有升有降。

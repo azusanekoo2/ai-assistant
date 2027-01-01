@@ -233,3 +233,29 @@ class KeywordTests(unittest.TestCase):
             coverage = retrieval.keyword_scorer(query)
             for text in samples:
                 self.assertEqual(coverage(text), len(tokens & retrieval.tokenize(text)) / len(tokens))
+
+    def test_single_han_and_later_isolated_hit_keep_token_boundaries(self):
+        many = " ".join(chr(0x4e00 + n) for n in range(66))
+        samples = [
+            "", "我", "我的", "你我 他", "我想 我", "人人我我？我，我", "我😀的",
+            "甲" * 500, "一" * 80 + " 一", "甲我" * 200 + "我AI的", "我的。" * 100 + "我 的",
+            "㐀的𠀀", "我一 我龥 我鿿", "a我的ID_8 我#ID_8", many, many.replace(" ", ""),
+        ]
+        for query in ("我", "我 的", "我 甲 乙 一", "我 id_8 我们", "甲 一 的 你 我", many[:127], many):
+            tokens = retrieval.tokenize(query)
+            score = retrieval.keyword_scorer(query)
+            for text in samples:
+                self.assertEqual(score(text), len(tokens & retrieval.tokenize(text)) / len(tokens))
+
+    def test_empty_token_set_skips_scanning_only_in_keyword_mode(self):
+        def stream():
+            raise AssertionError("空关键词不应读取正文")
+            yield
+
+        for query in ("", "_ - x %", "😀", "Ａ"):
+            self.assertEqual(retrieval._rank(query, None, stream(), 4), [])
+            self.assertEqual(retrieval._rank(query, None, stream(), 100), [])
+            vector = np.array([1.0], dtype=np.float32)
+            hits = retrieval._rank(query, vector, [(1, "内容", vector.tobytes())], 4)
+            self.assertEqual(hits[0][1]["vector_score"], 1.)
+            self.assertEqual(hits[0][1]["keyword_score"], 0.)
